@@ -161,11 +161,13 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 				basis = specifiedWidth(b, box.W)
 			}
 		}
+		contentH := math.NaN() // height of the content, when laid out
 		if math.IsNaN(basis) {
 			if column {
 				w := c.flexItemCrossWidth(b, box)
 				lb := c.layoutFlexItem(b, w, math.NaN(), itemCB)
 				basis = lb.H
+				contentH = lb.H
 			} else {
 				basis = c.maxContent(b, false)
 			}
@@ -174,11 +176,21 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		// Min/max main sizes.
 		if column {
 			mn, mx := minMaxHeight(b, itemCB)
+			if b.Style.IsAuto(css.PMinHeight) && b.Style.Kw(css.POverflow) == "visible" {
+				auto := contentH
+				if math.IsNaN(auto) || !b.Style.IsAuto(css.PHeight) {
+					auto = c.contentHeightSuggestion(b, c.flexItemCrossWidth(b, box), itemCB)
+				}
+				if h := specifiedHeight(b, itemCB); !math.IsNaN(h) {
+					auto = math.Min(auto, h)
+				}
+				mn = math.Max(mn, math.Min(auto, mx))
+			}
 			it.minMain, it.maxMain = mn, mx
 		} else {
 			mn, mx := minMaxWidth(b, box.W)
 			if b.Style.IsAuto(css.PMinWidth) && b.Style.Kw(css.POverflow) == "visible" {
-				auto := c.minContent(b, false)
+				auto := c.contentSizeSuggestion(b)
 				if w := specifiedWidth(b, box.W); !math.IsNaN(w) {
 					auto = math.Min(auto, w)
 				}
@@ -549,6 +561,33 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		return c.flexAsBlock(box, bottomSpace, nil, cbi, pageIsEmpty, abs, fixed)
 	}
 	return blockResult{box: nb, next: np, resume: resume}
+}
+
+// contentSizeSuggestion returns the min-content width of the content of
+// a flex item, ignoring its own width and min/max-width (CSS Flexbox
+// §4.5): with an auto min-width, an item is not narrower than the
+// smaller of this and its specified width.
+func (c *Context) contentSizeSuggestion(b *Box) float64 {
+	nb := b.Copy()
+	st := b.Style.Copy()
+	st.Set(css.PWidth, css.Keyword("auto"))
+	st.Set(css.PMinWidth, css.Keyword("auto"))
+	st.Set(css.PMaxWidth, css.Keyword("none"))
+	nb.Style = st
+	return c.minContent(nb, false)
+}
+
+// contentHeightSuggestion is the height of the content of an item of a
+// column flex container at width w, ignoring its own height and
+// min/max-height.
+func (c *Context) contentHeightSuggestion(b *Box, w float64, cbi cbInfo) float64 {
+	nb := b.Copy()
+	st := b.Style.Copy()
+	st.Set(css.PHeight, css.Keyword("auto"))
+	st.Set(css.PMinHeight, css.Keyword("auto"))
+	st.Set(css.PMaxHeight, css.Keyword("none"))
+	nb.Style = st
+	return c.layoutFlexItem(nb, w, math.NaN(), cbi).H
 }
 
 // definiteHeight reports whether a box has a definite height.

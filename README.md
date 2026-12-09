@@ -258,7 +258,12 @@ linear/radial/repeating gradients (with color hints and transparency),
   collapsed borders, captions, `border-spacing`, repeated
   `thead`/`tfoot` on every page.
 * Flexbox (direction, wrap, grow/shrink/basis, alignment, gaps, order).
-  The margins of flex items never collapse. Items of a column container
+  The margins of flex items never collapse. Items with an auto
+  `min-width` (`min-height` in column containers) are not smaller than
+  their automatic minimum size: the smaller of their specified size and
+  the min-content size of their content (0 for scroll containers), so
+  `width: 5cm; flex: 0 0 0` gives the width of the longest word, up to
+  5cm. Items of a column container
   with an auto width are as wide as their content unless they are
   stretched. A column container taller than the page is paginated as a
   block when its height is auto; with a definite height, it keeps its
@@ -531,6 +536,9 @@ reproduced:
   from rows moved to the next page, short flex items moved to the last
   page of a fragmented flex line, footnotes called from absolutely
   positioned boxes being lost.
+* The automatic minimum size of flex items ignores `overflow` (items with
+  `overflow: hidden` keep their content's width), and in column
+  containers it is the height of one line whatever the content.
 * A `column-reverse` flex container with a definite height taller than
   the page and three items never finishes rendering; with
   `flex-direction: column`, absolutely positioned children of such a

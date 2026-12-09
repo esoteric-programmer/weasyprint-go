@@ -179,3 +179,51 @@ func TestFlexGridContainerWidth(t *testing.T) {
 		t.Errorf("centred container at %v, want 140", x)
 	}
 }
+
+// An item with flex: 0 0 0 and a width (height in a column container)
+// gets its automatic minimum size: the smaller of its specified size and
+// its content's min-content size (CSS Flexbox §4.5), or 0 when it is a
+// scroll container or has min-width: 0.
+func TestFlexZeroBasisAutomaticMinimum(t *testing.T) {
+	doc, _ := render(t, `<style>@page{size:600px 900px;margin:0} body{margin:0;font:12px 'DejaVu Sans'}
+.f{display:flex} .i{width:5cm;flex:0 0 0} .c{flex-direction:column;width:100px} .c .i{width:auto;height:5cm}</style>
+<div class=f><div class=i id=short>short</div><div>x</div></div>
+<div class=f><div class=i id=words>some longer words</div><div>x</div></div>
+<div class=f><div class=i id=hidden style="overflow:hidden">clipped</div><div>x</div></div>
+<div class=f><div class=i id=min0 style="min-width:0">zero</div><div>x</div></div>
+<div class=f><div class=i id=wide>averyveryveryverylongunbreakablewordthatiswiderthanfivecm</div><div>x</div></div>
+<div class=f><div class=i id=auto style="flex:0 0 auto">auto</div><div>x</div></div>
+<div class="f c"><div class=i id=cshort>short</div><div>x</div></div>
+<div class="f c"><div class=i id=cwords>some longer words here and more words to wrap</div><div>x</div></div>
+<div class="f c"><div class=i id=chidden style="overflow:hidden">clipped</div><div>x</div></div>
+<div class="f c"><div class=i id=cauto style="flex:0 0 auto">auto</div><div>x</div></div>`, nil)
+	b := boxesByID(doc)
+	get := func(id string) *layout.Box { return b[id][0].box }
+	cm5 := 5 * 96 / 2.54
+	line := get("cshort").H
+	checks := []struct {
+		id      string
+		got     float64
+		min     float64
+		max     float64
+		comment string
+	}{
+		{"short", get("short").W, 1, 50, "min-content of one word"},
+		{"words", get("words").W, 1, 60, "min-content: longest word"},
+		{"hidden", get("hidden").W, 0, 0, "scroll container"},
+		{"min0", get("min0").W, 0, 0, "min-width: 0"},
+		{"wide", get("wide").W, cm5, cm5, "capped by the width"},
+		{"auto", get("auto").W, cm5, cm5, "flex-basis: auto uses the width"},
+		{"cwords", get("cwords").H, 2*line + 1, cm5 - 1, "content height"},
+		{"chidden", get("chidden").H, 0, 0, "scroll container"},
+		{"cauto", get("cauto").H, cm5, cm5, "flex-basis: auto uses the height"},
+	}
+	if line <= 0 || line > 30 {
+		t.Errorf("column item of one line: height %v", line)
+	}
+	for _, c := range checks {
+		if c.got < c.min-0.01 || c.got > c.max+0.01 {
+			t.Errorf("%s: %v, want %v to %v (%s)", c.id, c.got, c.min, c.max, c.comment)
+		}
+	}
+}
