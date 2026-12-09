@@ -481,8 +481,10 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 			} else {
 				face = firstLoaded(faces)
 			}
-		} else if i > 0 && runeFace[i-1] != nil && isNonGraphic(r) && sameRun(i) && runeFace[i-1].Font.HasRune(r) {
-			// Like Pango, spaces keep the font of the preceding text.
+		} else if i > 0 && runeFace[i-1] != nil && isNonGraphic(r) && sameRun(i) &&
+			(runeFace[i-1].Font.HasRune(r) || unicode.Is(unicode.Zs, r) && runeFace[i-1].Font.HasRune(' ')) {
+			// Like Pango, spaces keep the font of the preceding text (the
+			// shaper draws missing ones with its space glyph).
 			face = runeFace[i-1]
 		} else {
 			for _, f := range sf.get(runScript[i]) {

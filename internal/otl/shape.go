@@ -400,6 +400,9 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 			continue
 		}
 		g.XAdvance = s.scale(int(f.Advance(g.ID)))
+		if w, ok := s.fallbackSpace(g.cp); ok {
+			g.XAdvance = s.scale(w)
+		}
 	}
 	hasGPOS := p.gpos != nil && len(p.gpos.lookups) > 0
 	if hasGPOS {
@@ -467,6 +470,53 @@ func (s *shaper) setUnicodeProps(g *Glyph) {
 	} else {
 		g.nonSpacing, g.unicodeMark, g.ccc = false, false, 0
 	}
+}
+
+// fallbackSpace returns the advance (in font units) of a space character
+// the font lacks, drawn with its space glyph (HarfBuzz's
+// _hb_ot_shape_fallback_spaces).
+func (s *shaper) fallbackSpace(r rune) (int, bool) {
+	f := s.font
+	if r < 0x2000 && r != 0x00a0 || f.GlyphIndex(r) != 0 {
+		return 0, false
+	}
+	upem := f.UnitsPerEm
+	em := func(n float64) (int, bool) { return int(math.Round(upem / n)), true }
+	switch r {
+	case 0x2001, 0x2003, 0x3000:
+		return em(1)
+	case 0x2000, 0x2002:
+		return em(2)
+	case 0x2004:
+		return em(3)
+	case 0x2005:
+		return em(4)
+	case 0x2009:
+		return em(5)
+	case 0x2006:
+		return em(6)
+	case 0x200a:
+		return em(16)
+	case 0x205f:
+		return int(math.Round(upem * 4 / 18)), true
+	case 0x2007:
+		for d := '0'; d <= '9'; d++ {
+			if g := f.GlyphIndex(d); g != 0 {
+				return int(f.Advance(g)), true
+			}
+		}
+	case 0x2008:
+		for _, c := range []rune{'.', ','} {
+			if g := f.GlyphIndex(c); g != 0 {
+				return int(f.Advance(g)), true
+			}
+		}
+	case 0x202f:
+		if g := f.GlyphIndex(' '); g != 0 {
+			return int(f.Advance(g)) / 2, true
+		}
+	}
+	return 0, false
 }
 
 // nominal returns the glyph of a character, with the replacements

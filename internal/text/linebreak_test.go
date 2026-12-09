@@ -1,6 +1,7 @@
 package text
 
 import (
+	"math"
 	"testing"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/fonts"
@@ -40,5 +41,24 @@ func TestControlCharactersVisible(t *testing.T) {
 				t.Errorf("U+%04X: glyph %d, advance %v", r, g.ID, g.Advance)
 			}
 		}
+	}
+}
+
+// Space characters a font lacks keep the font of the preceding text and
+// are drawn with its space glyph, with HarfBuzz's widths.
+func TestFallbackSpaces(t *testing.T) {
+	s := NewShaper(fonts.NewLibrary())
+	spec := Spec{Families: []string{"serif"}, Weight: 400, Size: 20}
+	sh := s.Shape("a b c", spec)
+	if len(sh.Glyphs) != 5 {
+		t.Fatalf("%d glyphs", len(sh.Glyphs))
+	}
+	if sh.Glyphs[1].Face != sh.Glyphs[0].Face {
+		t.Error("em space changed font")
+	}
+	// The em space is 1em wide (in the font or by fallback), the en space
+	// half of it.
+	if a, b := sh.Glyphs[1].Advance, sh.Glyphs[3].Advance; math.Abs(a-20) > 0.5 || math.Abs(b-10) > 0.5 {
+		t.Errorf("em space %v, en space %v", a, b)
 	}
 }
