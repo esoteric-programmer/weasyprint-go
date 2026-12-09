@@ -239,6 +239,11 @@ func (b *Builder) element(e *html.Node, parentStyle *css.Style) []*Box {
 		children = append(children, b.pseudoBox(e, style, "after")...)
 	}
 	b.popScope()
+	if box.Marker != nil && len(children) == 0 {
+		// Like WeasyPrint, an empty list item with an outside marker gets
+		// a zero-width space: a line for its marker.
+		children = b.textBoxes("\u200b", style)
+	}
 	box.Children = children
 
 	// HTML specifics.

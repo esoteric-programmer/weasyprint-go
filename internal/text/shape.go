@@ -245,7 +245,8 @@ func (s *Shaper) shapeRuns(sh *Shaped, runeFace []*fonts.Face, levels []uint8, r
 		}
 		base := planFor(face, sc, rtl, nil)
 		feats, ok := capsFeatures(base.HasFeature, caps)
-		c := capsInfo{feats, !ok}
+		// Fonts without substitutions are not emulated (see capsEmulated).
+		c := capsInfo{feats, !ok && len(face.Font.Table("GSUB")) > 0}
 		capsOf[face] = c
 		return c
 	}
@@ -563,6 +564,11 @@ func capsSpace(r rune) bool {
 func capsEmulated(face *fonts.Face, spec Spec, sc int) bool {
 	switch spec.Caps {
 	case "", "normal", "titling-caps":
+		return false
+	}
+	// Like Pango, fonts without substitutions are not emulated (it
+	// cannot tell which features they lack).
+	if len(face.Font.Table("GSUB")) == 0 {
 		return false
 	}
 	p := otl.NewPlan(face.Font, otl.Options{Scripts: scriptTagsOf(sc), Language: spec.Lang})

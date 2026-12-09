@@ -325,3 +325,41 @@ func TestCollapsedBorderSegments(t *testing.T) {
 		t.Errorf("segment %+v", s)
 	}
 }
+
+// Inline tables are shrink-to-fit: their margins are not stretched to the
+// end of the line.
+func TestInlineTableMargins(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;font:20px serif}</style>
+<div>a <span id=t style="display:inline-table"><span style="display:table-cell">b</span></span> d</div>`, nil)
+	b := boxesByID(doc)["t"]
+	if len(b) == 0 {
+		t.Fatal("no inline table")
+	}
+	tw := b[0].box
+	if tw.MR != 0 || tw.Y != 0 {
+		t.Errorf("inline table at y=%v with right margin %v", tw.Y, tw.MR)
+	}
+}
+
+// An empty list item with an outside marker has a line (like WeasyPrint),
+// and the margins before it collapse through empty anonymous blocks.
+func TestEmptyListItem(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} p{margin:0 0 16px;height:10px}</style>
+<p></p><div style="display:inline"> <span id=li style="display:list-item;margin-left:50px"></span> </div>`, nil)
+	li := boxesByID(doc)["li"][0].box
+	if li.Y != 26 || li.H <= 0 {
+		t.Errorf("list item at y=%v, height %v; want 26 and a line", li.Y, li.H)
+	}
+}
+
+// Breaks between elements are allowed by the white-space of their
+// nearest common ancestor.
+func TestBreakBetweenNowrapElements(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div style="width:30px;font:20px monospace"><span style="white-space:pre">XX</span>&#x200B;<span style="white-space:pre">XX</span></div>
+<p style="width:60px">foo <span style="white-space:nowrap">bar baz</span></p>`, nil)
+	lines, _ := lineWidths(doc)
+	if len(lines) < 2 || len(lines[len(lines)-2]) != 2 || len(lines[len(lines)-1]) != 2 {
+		t.Errorf("lines %v, want two lines in each block", lines)
+	}
+}

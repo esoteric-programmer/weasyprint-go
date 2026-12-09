@@ -145,6 +145,9 @@ type flatLine struct {
 	items []flatItem
 }
 
+// deferredFloat marks floats left to the next line.
+var deferredFloat = &Box{}
+
 func (c *Context) flatten(line *Box) *flatLine {
 	if fl, ok := c.lineCache[line]; ok {
 		return fl
@@ -206,7 +209,41 @@ func (c *Context) flatten(line *Box) *flatLine {
 		}
 	}
 	global := text.Breaks(runes, opt)
-	prevWrap := true
+	// A break between two items is allowed by the white-space of their
+	// nearest common ancestor (CSS Text 3 §5.1), breaks inside an item by
+	// its own.
+	wrapsAt := func(anc int) bool {
+		st := line.Style
+		if anc >= 0 {
+			st = fl.items[anc].box.Style
+		}
+		if st == nil {
+			return true
+		}
+		ws := st.WhiteSpace()
+		return ws != "nowrap" && ws != "pre"
+	}
+	commonAncestor := func(a, b int) int {
+		seen := map[int]bool{}
+		for p := fl.items[a].parent; ; p = fl.items[p].parent {
+			seen[p] = true
+			if p < 0 {
+				break
+			}
+		}
+		p := fl.items[b].parent
+		for p >= 0 && !seen[p] {
+			p = fl.items[p].parent
+		}
+		return p
+	}
+	prev := -1
+	boundary := func(it *flatItem, idx int) {
+		if prev >= 0 && it.breaks[0] != text.BreakMandatory && !wrapsAt(commonAncestor(prev, idx)) {
+			it.breaks[0] = text.BreakNone
+		}
+		prev = idx
+	}
 	for _, o := range offsets {
 		it := &fl.items[o.item]
 		if it.kind == itText {
@@ -219,13 +256,8 @@ func (c *Context) flatten(line *Box) *flatLine {
 						it.breaks[i] = text.BreakNone
 					}
 				}
-				if it.breaks[0] != text.BreakMandatory {
-					it.breaks[0] = text.BreakNone
-				}
 			}
-			if !prevWrap && it.breaks[0] != text.BreakMandatory {
-				it.breaks[0] = text.BreakNone
-			}
+			boundary(it, o.item)
 			// Preserved newlines are mandatory breaks.
 			if it.ws != "normal" && it.ws != "nowrap" {
 				for i, r := range it.shaped.Runes {
@@ -243,13 +275,9 @@ func (c *Context) flatten(line *Box) *flatLine {
 			if it.wrap && it.box.Style.Kw(css.PHyphens) == "auto" {
 				c.addAutoHyphens(it)
 			}
-			prevWrap = it.wrap
 		} else {
 			it.breaks = []text.Break{global[o.start], global[o.start+1]}
-			if !prevWrap {
-				it.breaks[0] = text.BreakNone
-			}
-			prevWrap = true
+			boundary(it, o.item)
 		}
 	}
 	c.lineCache[line] = fl
@@ -374,6 +402,28 @@ func (it *lineIterator) nextLine() (*Box, Skip, bool) {
 		if newFloat {
 			continue
 		}
+		// Floats after the break belong to the next lines: those placed
+		// while measuring this line are taken back.
+		undone := false
+		for idx, nf := range placedFloats {
+			if idx < end.item || nf == nil || nf == deferredFloat {
+				continue
+			}
+			it.c.unexclude(nf)
+			it.c.removePlaceholders([]*Box{nf}, it.abs, it.fixed)
+			placedFloats[idx] = deferredFloat
+			undone = true
+		}
+		if undone {
+			continue
+		}
+		kept := waiting[:0]
+		for _, idx := range waiting {
+			if idx < end.item {
+				kept = append(kept, idx)
+			}
+		}
+		waiting = kept
 		line = it.buildLine(start, end, x0, textIndent, avail, y, forced, placedFloats)
 		line.LineRight = x0 + avail
 		if st := it.src.Style; st.Kw(css.POverflow) != "visible" && st.Kw(css.PTextOverflow) == "ellipsis" {
@@ -818,7 +868,7 @@ func (it *lineIterator) buildLine(start, end linePos, x0, textIndent, avail, y f
 			lineContent = true
 			add(it.atomicBox(p.item))
 		case itFloat:
-			if nf := placed[p.item]; nf != nil {
+			if nf := placed[p.item]; nf != nil && nf != deferredFloat {
 				add(nf)
 			}
 		case itAbs:
@@ -1434,10 +1484,11 @@ func (c *Context) layoutAtomic(orig *Box, cb *Box, cbi cbInfo) *Box {
 		return box
 	case KTableWrapper:
 		c.tableWrapperWidth(box, cbi)
+		// The width only: the margins of an inline box are not stretched
+		// to fill the line (auto margins are 0).
+		ml, mr := box.ML, box.MR
 		blockLevelWidth(box, cbi.W, false, cbi.Style)
-		if math.IsNaN(box.ML) {
-			box.ML = 0
-		}
+		box.ML, box.MR = ml, mr
 		res := c.blockContainerLayout(box, math.Inf(-1), nil, true, &absList{}, &absList{}, nil, false, cbi)
 		nb := res.box
 		if nb == nil {

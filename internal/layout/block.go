@@ -464,9 +464,14 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 			stop, resume, nc = c.outOfFlowLayout(box, selfCB, index, child, &newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace)
 			_ = nc
 		} else if !stop && child.Kind == KLine {
+			before := len(newChildren)
 			abort, stop, resume, posY = c.lineboxLayout(box, selfCB, index, child, &newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace, posY, childSkip, drawBottomDecoration)
 			drawBottomDecoration = drawBottomDecoration || resume == nil
-			adjoining = nil
+			if len(newChildren) > before {
+				// Margins do not collapse through lines (empty inline
+				// content makes no line).
+				adjoining = nil
+			}
 		} else if !stop {
 			var r inFlowResult
 			r = c.inFlowLayout(box, selfCB, index, child, newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace, posY, childSkip, discard, np)

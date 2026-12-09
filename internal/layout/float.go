@@ -157,3 +157,13 @@ func (c *Context) findFloatPosition(box *Box, cbi cbInfo, cb *Box) *Box {
 	box.Translate(x-box.X, y-box.Y)
 	return box
 }
+
+// unexclude removes a placed float from the exclusions.
+func (c *Context) unexclude(f *Box) {
+	for i, e := range c.excluded {
+		if e == f {
+			c.excluded = append(c.excluded[:i:i], c.excluded[i+1:]...)
+			return
+		}
+	}
+}
