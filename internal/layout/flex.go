@@ -176,7 +176,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		// Min/max main sizes.
 		if column {
 			mn, mx := minMaxHeight(b, itemCB)
-			if b.Style.IsAuto(css.PMinHeight) && b.Style.Kw(css.POverflow) == "visible" {
+			if b.Style.IsAuto(css.PMinHeight) && !isScrollContainer(b) {
 				auto := contentH
 				if math.IsNaN(auto) || !b.Style.IsAuto(css.PHeight) {
 					auto = c.contentHeightSuggestion(b, c.flexItemCrossWidth(b, box), itemCB)
@@ -189,7 +189,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 			it.minMain, it.maxMain = mn, mx
 		} else {
 			mn, mx := minMaxWidth(b, box.W)
-			if b.Style.IsAuto(css.PMinWidth) && b.Style.Kw(css.POverflow) == "visible" {
+			if b.Style.IsAuto(css.PMinWidth) && !isScrollContainer(b) {
 				auto := c.contentSizeSuggestion(b)
 				if w := specifiedWidth(b, box.W); !math.IsNaN(w) {
 					auto = math.Min(auto, w)
@@ -561,6 +561,14 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		return c.flexAsBlock(box, bottomSpace, nil, cbi, pageIsEmpty, abs, fixed)
 	}
 	return blockResult{box: nb, next: np, resume: resume}
+}
+
+// isScrollContainer reports whether a box is a scroll container (its
+// automatic minimum size is 0). Replaced elements are not, although the
+// user agent style sheet gives images overflow: hidden (clip in HTML).
+func isScrollContainer(b *Box) bool {
+	ov := b.Style.Kw(css.POverflow)
+	return b.Kind != KReplaced && ov != "visible" && ov != "clip"
 }
 
 // contentSizeSuggestion returns the min-content width of the content of
