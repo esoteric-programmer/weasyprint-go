@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Name is a PDF name object (/Name).
@@ -212,7 +215,7 @@ func writeValue(w *bytes.Buffer, v any) {
 		}
 		if v.Compress {
 			var buf bytes.Buffer
-			zw, _ := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+			zw, _ := zlib.NewWriterLevel(&buf, CompressionLevel)
 			zw.Write(data)
 			zw.Close()
 			data = buf.Bytes()
@@ -232,6 +235,50 @@ func writeValue(w *bytes.Buffer, v any) {
 	default:
 		panic(fmt.Sprintf("pdf: cannot serialize %T", v))
 	}
+}
+
+// CompressionLevel is the zlib level of compressed streams: 5 compresses
+// almost as well as 9 (WeasyPrint's level) in a fraction of the time.
+const CompressionLevel = 5
+
+// serializeAll serializes the objects (index 0 is unused). The objects
+// are serialized (and their streams compressed) in parallel: they are
+// only read, and each one gets its own buffer, so the output does not
+// depend on the scheduling.
+func (d *Document) serializeAll() [][]byte {
+	n := len(d.objects)
+	data := make([][]byte, n)
+	workers := min(runtime.GOMAXPROCS(0), n)
+	var next atomic.Int64
+	next.Store(1)
+	var wg sync.WaitGroup
+	panics := make([]any, workers)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					panics[w] = r
+				}
+			}()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				data[i] = Serialize(d.objects[i])
+			}
+		}(w)
+	}
+	wg.Wait()
+	// Panics (unknown types) are raised in the caller's goroutine.
+	for _, p := range panics {
+		if p != nil {
+			panic(p)
+		}
+	}
+	return data
 }
 
 // Serialize returns the PDF syntax for a value.
@@ -277,10 +324,7 @@ func (d *Document) Write(out io.Writer, root, info Ref, opts WriteOptions) error
 	}
 	fmt.Fprintf(&w, "%%PDF-%s\n%%\xf0\x9f\x96\xa4\n", version)
 	n := len(d.objects)
-	data := make([][]byte, n)
-	for i := 1; i < n; i++ {
-		data[i] = Serialize(d.objects[i])
-	}
+	data := d.serializeAll()
 	var id Array
 	if opts.Identifier != nil || opts.AutoID {
 		h := md5.New()

@@ -6,6 +6,9 @@ import (
 	"image"
 	"image/jpeg"
 	"math"
+	"runtime"
+	"sync"
+	"sync/atomic"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/css"
 	"github.com/esoteric-programmer/weasyprint-go/internal/images"
@@ -64,17 +67,77 @@ func (r *Renderer) useImageAt(im *images.Image, w, h float64, ctm [6]float64) {
 // downscaled to the maximum resolution, JPEG images re-encoded with the
 // JPEG quality, and other images compressed with PNG predictors when
 // optimized.
+//
+// The images are prepared (scaled, re-encoded, predicted) in parallel:
+// imageObject only reads the image and the options, and the objects are
+// added to the document afterwards, in order.
 func (r *Renderer) writeImages() {
-	for _, im := range r.imgOrder {
-		ratio := r.imgRatio[im]
-		if ratio <= 0 {
-			ratio = 1
+	type result struct{ obj, smask *pdf.Stream }
+	n := len(r.imgOrder)
+	results := make([]result, n)
+	ratios := make([]float64, n)
+	interps := make([]bool, n)
+	for i, im := range r.imgOrder {
+		ratios[i] = r.imgRatio[im]
+		if ratios[i] <= 0 {
+			ratios[i] = 1
 		}
-		r.doc.Set(r.imgRefs[im], r.imageObject(im, r.imgInterp[im], ratio))
+		interps[i] = r.imgInterp[im]
+	}
+	parallel(n, func(i int) {
+		obj, smask := r.imageObject(r.imgOrder[i], interps[i], ratios[i])
+		results[i] = result{obj, smask}
+	})
+	for i, im := range r.imgOrder {
+		if results[i].smask != nil {
+			results[i].obj.Dict["SMask"] = r.doc.Add(results[i].smask)
+		}
+		r.doc.Set(r.imgRefs[im], results[i].obj)
 	}
 }
 
-func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64) *pdf.Stream {
+// parallel calls f(0) … f(n-1) on GOMAXPROCS goroutines and re-raises a
+// panic in the caller.
+func parallel(n int, f func(i int)) {
+	workers := min(runtime.GOMAXPROCS(0), n)
+	if workers <= 1 {
+		for i := 0; i < n; i++ {
+			f(i)
+		}
+		return
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	panics := make([]any, workers)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			defer func() {
+				if p := recover(); p != nil {
+					panics[w] = p
+				}
+			}()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				f(i)
+			}
+		}(w)
+	}
+	wg.Wait()
+	for _, p := range panics {
+		if p != nil {
+			panic(p)
+		}
+	}
+}
+
+// imageObject returns the image XObject of an image and its soft mask
+// (nil if opaque), which the caller adds to the document.
+func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64) (*pdf.Stream, *pdf.Stream) {
 	width, height := im.Width, im.Height
 	pixels, alpha, jpegData := im.Pixels, im.Alpha, im.JPEG
 	comps, invert := im.Components, im.InvertCMYK
@@ -135,7 +198,7 @@ func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64
 		if interpolate {
 			d["Interpolate"] = true
 		}
-		return &pdf.Stream{Dict: d, Data: data, Compress: true}
+		return &pdf.Stream{Dict: d, Data: data, Compress: true}, nil
 	}
 	d := pdf.Dict{
 		"Type":             pdf.Name("XObject"),
@@ -160,7 +223,7 @@ func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64
 		if invert {
 			d["Decode"] = []float64{1, 0, 1, 0, 1, 0, 1, 0}
 		}
-		return &pdf.Stream{Dict: d, Data: jpegData}
+		return &pdf.Stream{Dict: d, Data: jpegData}, nil
 	}
 	// PNG predictors make most images much smaller, like the PNG data
 	// embedded by WeasyPrint.
@@ -171,6 +234,7 @@ func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64
 		dict["DecodeParms"] = pdf.Dict{"Predictor": 15, "Colors": comps, "BitsPerComponent": 8, "Columns": width}
 		return pngPredict(data, comps, width, height)
 	}
+	var smask *pdf.Stream
 	if alpha != nil {
 		md := pdf.Dict{
 			"Type": pdf.Name("XObject"), "Subtype": pdf.Name("Image"),
@@ -181,10 +245,10 @@ func (r *Renderer) imageObject(im *images.Image, interpolate bool, ratio float64
 			md["Interpolate"] = true
 		}
 		data := encode(md, alpha, 1)
-		d["SMask"] = r.doc.Add(&pdf.Stream{Dict: md, Data: data, Compress: true})
+		smask = &pdf.Stream{Dict: md, Data: data, Compress: true}
 	}
 	data := encode(d, pixels, comps)
-	return &pdf.Stream{Dict: d, Data: data, Compress: true}
+	return &pdf.Stream{Dict: d, Data: data, Compress: true}, smask
 }
 
 // reencodeJPEG decodes a JPEG image, scales it and encodes it again.
@@ -211,58 +275,82 @@ func reencodeJPEG(data []byte, ratio float64, quality int) ([]byte, int, int, bo
 // filter giving the smallest sum of absolute differences for each row.
 func pngPredict(data []byte, comps, width, height int) []byte {
 	stride := comps * width
-	out := make([]byte, 0, (stride+1)*height)
+	out := make([]byte, (stride+1)*height)
 	prev := make([]byte, stride)
-	cand := make([][]byte, 5)
-	for i := range cand {
-		cand[i] = make([]byte, stride)
-	}
 	for y := 0; y < height; y++ {
 		row := data[y*stride : (y+1)*stride]
-		best, bestSum := 0, -1
-		for f := 0; f < 5; f++ {
-			c := cand[f]
-			sum := 0
-			for i := 0; i < stride; i++ {
-				var a, b, cc byte
-				if i >= comps {
-					a = row[i-comps]
-					cc = prev[i-comps]
-				}
-				b = prev[i]
-				var v byte
-				switch f {
-				case 0:
-					v = row[i]
-				case 1:
-					v = row[i] - a
-				case 2:
-					v = row[i] - b
-				case 3:
-					v = row[i] - byte((int(a)+int(b))/2)
-				case 4:
-					v = row[i] - paeth(a, b, cc)
-				}
-				c[i] = v
-				sum += int(int8(v)) * sign(int8(v))
+		// Sums of absolute values for None, Sub, Up, Average and Paeth,
+		// in one pass; then the chosen filter is applied.
+		var s0, s1, s2, s3, s4 int
+		for i := 0; i < stride; i++ {
+			x, b := row[i], prev[i]
+			var a, c byte
+			if i >= comps {
+				a, c = row[i-comps], prev[i-comps]
 			}
-			if bestSum < 0 || sum < bestSum {
-				best, bestSum = f, sum
+			s0 += absTab[x]
+			s1 += absTab[x-a]
+			s2 += absTab[x-b]
+			s3 += absTab[x-byte((int(a)+int(b))>>1)]
+			s4 += absTab[x-paeth(a, b, c)]
+		}
+		best, bestSum := 0, s0
+		for f, sum := range [4]int{s1, s2, s3, s4} {
+			if sum < bestSum {
+				best, bestSum = f+1, sum
 			}
 		}
-		out = append(out, byte(best))
-		out = append(out, cand[best]...)
+		o := out[y*(stride+1):]
+		o[0] = byte(best)
+		o = o[1 : stride+1]
+		switch best {
+		case 0:
+			copy(o, row)
+		case 1:
+			for i := 0; i < stride; i++ {
+				var a byte
+				if i >= comps {
+					a = row[i-comps]
+				}
+				o[i] = row[i] - a
+			}
+		case 2:
+			for i := 0; i < stride; i++ {
+				o[i] = row[i] - prev[i]
+			}
+		case 3:
+			for i := 0; i < stride; i++ {
+				var a byte
+				if i >= comps {
+					a = row[i-comps]
+				}
+				o[i] = row[i] - byte((int(a)+int(prev[i]))>>1)
+			}
+		case 4:
+			for i := 0; i < stride; i++ {
+				var a, c byte
+				if i >= comps {
+					a, c = row[i-comps], prev[i-comps]
+				}
+				o[i] = row[i] - paeth(a, prev[i], c)
+			}
+		}
 		prev = row
 	}
 	return out
 }
 
-func sign(v int8) int {
-	if v < 0 {
-		return -1
+// absTab is |int8(v)| for the filter heuristic.
+var absTab = func() (t [256]int) {
+	for i := range t {
+		v := int(int8(i))
+		if v < 0 {
+			v = -v
+		}
+		t[i] = v
 	}
-	return 1
-}
+	return
+}()
 
 func paeth(a, b, c byte) byte {
 	p := int(a) + int(b) - int(c)

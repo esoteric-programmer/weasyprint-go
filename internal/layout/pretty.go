@@ -77,7 +77,10 @@ func (it *lineIterator) chooseBreak(start linePos, x0, indent, avail, y float64,
 		strutH, _ := it.c.strut(it.src.Style)
 		lastOnPage = y+2*strutH > it.c.PageBottom-it.bottomSpace+1e-6
 	}
-	memo := map[[2]int]float64{}
+	if it.rated == nil {
+		it.rated = map[rateKey]float64{}
+	}
+	memo := it.rated
 	best, bestScore := -1, math.Inf(1)
 	lineAvail := avail - indent
 	for i, c := range cands {
@@ -133,14 +136,47 @@ func (it *lineIterator) track(end linePos, forced bool, chosen []breakCand, avai
 // measure returns the candidate breaks of a line starting at start (with
 // floats ignored, without side effects), its greedy end and whether that
 // end is the end of the paragraph or a forced break.
+//
+// Measuring is pure (floats are ignored), so the results are cached by
+// start, indent and width: the lookahead of a line measures the lines
+// that the next lines measure again. The candidates are shared: callers
+// must not modify them.
 func (it *lineIterator) measureEnd(start linePos, indent, avail float64) ([]breakCand, linePos, bool) {
+	key := measureKey{encodePos(start), indent, avail}
+	if r, ok := it.measured[key]; ok {
+		return r.cands, r.end, r.last
+	}
 	var cands []breakCand
 	saved := it.collect
 	it.collect = &cands
 	end, forced, _, _ := it.breakLine(start, indent, avail, 0, map[int]*Box{})
 	it.collect = saved
 	last := forced || end.item >= len(it.fl.items) || it.restIsEmpty(end)
+	if it.measured == nil {
+		it.measured = map[measureKey]measured{}
+	}
+	it.measured[key] = measured{cands, end, last}
 	return cands, end, last
+}
+
+type measureKey struct {
+	pos           int
+	indent, avail float64
+}
+
+type measured struct {
+	cands []breakCand
+	end   linePos
+	last  bool
+}
+
+// rateKey identifies a rating of the lines from a position: the rating
+// only depends on the position, the width, the lookahead depth, the
+// run of hyphenated lines and the fitness of the previous line, so the
+// ratings are kept for the next lines.
+type rateKey struct {
+	pos, depth, run, prevFit int
+	avail                    float64
 }
 
 func (it *lineIterator) measure(start linePos, indent, avail float64) []breakCand {
@@ -233,7 +269,7 @@ func (it *lineIterator) demerits(c breakCand, avail float64, hyphRun, prevFit in
 }
 
 // rateFrom returns the best demerits of the next lines from pos.
-func (it *lineIterator) rateFrom(pos linePos, avail float64, depth int, prevHyph bool, hyphRun, prevFit int, memo map[[2]int]float64) float64 {
+func (it *lineIterator) rateFrom(pos linePos, avail float64, depth int, prevHyph bool, hyphRun, prevFit int, memo map[rateKey]float64) float64 {
 	if depth <= 0 || pos.item >= len(it.fl.items) || it.restIsEmpty(pos) {
 		return 0
 	}
@@ -241,7 +277,7 @@ func (it *lineIterator) rateFrom(pos linePos, avail float64, depth int, prevHyph
 	if prevHyph {
 		run = hyphRun + 1
 	}
-	key := [2]int{encodePos(pos), depth*1000 + run*10 + prevFit}
+	key := rateKey{encodePos(pos), depth, run, prevFit, avail}
 	if v, ok := memo[key]; ok {
 		return v
 	}
@@ -341,7 +377,7 @@ func (it *lineIterator) balanceWidth(start linePos, indent, avail float64) float
 // justified text), and the greedy end.
 func (it *lineIterator) fitting(cands []breakCand, avail float64, end linePos) []breakCand {
 	em := it.src.Style.FontSize()
-	out := cands[:0:0]
+	out := make([]breakCand, 0, len(cands)) // a copy: cands may be cached
 	for _, c := range cands {
 		room := 0.0
 		if it.justified() {

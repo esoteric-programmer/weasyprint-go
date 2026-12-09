@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"sync"
 )
 
 // Decoders of the rarer raster formats read by Pillow (and thus by
@@ -54,9 +55,15 @@ var snifferOrder = []string{"dib", "gbr", "im", "imt", "mcidas", "pcd", "spider"
 // format matches.
 var sniffers []sniffer
 
+// sortSniffers puts the sniffers in Pillow's order, once (decoders run
+// in parallel).
+var sortSniffers sync.Once
+
 func decodeSniffed(data []byte) (image.Image, error) {
-	sort.SliceStable(sniffers, func(i, j int) bool {
-		return slices.Index(snifferOrder, sniffers[i].name) < slices.Index(snifferOrder, sniffers[j].name)
+	sortSniffers.Do(func() {
+		sort.SliceStable(sniffers, func(i, j int) bool {
+			return slices.Index(snifferOrder, sniffers[i].name) < slices.Index(snifferOrder, sniffers[j].name)
+		})
 	})
 	for _, s := range sniffers {
 		if s.accept(data) {

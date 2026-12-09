@@ -148,6 +148,27 @@ cached per process (and refreshed when font directories change), so
 rendering many documents from one program only pays for them once.
 Rendering is safe from several goroutines.
 
+Work that can run in parallel uses all CPUs (`GOMAXPROCS`): images
+are decoded in parallel before layout, and images and PDF streams are
+compressed in parallel when the PDF is written. Fetching stays serial,
+so a `URLFetcher` is never called concurrently by one render, and the
+output is the same bytes whatever the number of CPUs. Streams are
+compressed at zlib level 5 rather than WeasyPrint's level 9: photos
+compress to the same size about twice as fast, text streams are about
+9% larger.
+
+Paragraphs with `text-wrap-style: pretty` keep the widths of measured
+lines and the ratings of break points while the paragraph is broken
+into lines, and the width of the hyphenation character is measured once
+per text item. On the benchmarks below (2 CPUs) this release went from:
+
+| Benchmark | Before | After |
+| --- | --- | --- |
+| 24 photos, 800×600 PNG | 2.05 s | 1.10 s |
+| 24 charts, 1600×1000 PNG | 2.89 s | 0.78 s |
+| 60 justified German paragraphs, `hyphens: auto`, `pretty` | 4.04 s | 0.23 s |
+| the same paragraphs, `auto` | 0.32 s | 0.15 s |
+
 ## Supported features
 
 **HTML**: tolerant HTML5-style parsing (implied tags, tables, entities,
@@ -561,6 +582,8 @@ reproduced:
 
 ```sh
 go test ./...
+go test -run '^$' -bench . -benchtime 3x   # speed of images and line breaking
+go test -race -run 'Prefetch|Deterministic' . ./internal/images
 WEASYPRINT_GO_DEBUG=1 weasyprint doc.html out.pdf   # dump the laid-out box tree
 WEASYPRINT_GO_CPUPROFILE=cpu.prof weasyprint doc.html out.pdf
 ```

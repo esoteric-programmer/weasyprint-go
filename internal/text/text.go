@@ -181,7 +181,11 @@ func isEmojiPresentation(r rune) bool {
 
 // Faces returns the faces for a spec, one per available family.
 func (s *Shaper) Faces(spec Spec) []*fonts.Face {
-	key := spec.key()
+	return s.facesKey(spec, spec.key())
+}
+
+// facesKey is Faces with the key of spec computed by the caller.
+func (s *Shaper) facesKey(spec Spec, key string) []*fonts.Face {
 	s.mu.Lock()
 	if f, ok := s.faces[key]; ok {
 		s.mu.Unlock()
@@ -230,23 +234,50 @@ func (s *Shaper) Faces(spec Spec) []*fonts.Face {
 
 // facesForScript returns the faces of a spec sorted for a script run.
 func (s *Shaper) facesForScript(spec Spec, sc int) []*fonts.Face {
-	faces := s.Faces(spec)
-	key := spec.key() + "|" + itoa(sc)
+	return s.facesForScriptKey(spec, spec.key(), sc)
+}
+
+// facesForScriptKey is facesForScript with the key of spec computed by
+// the caller.
+func (s *Shaper) facesForScriptKey(spec Spec, key string, sc int) []*fonts.Face {
+	faces := s.facesKey(spec, key)
+	skey := key + "|" + itoa(sc)
 	s.mu.Lock()
-	if f, ok := s.scriptFaces[key]; ok {
+	if f, ok := s.scriptFaces[skey]; ok {
 		s.mu.Unlock()
 		return f
 	}
-	strong := s.strong[spec.key()]
+	strong := s.strong[key]
 	s.mu.Unlock()
 	out := faces
 	if len(strong) == len(faces) {
 		out = sortForScript(faces, strong, sc)
 	}
 	s.mu.Lock()
-	s.scriptFaces[key] = out
+	s.scriptFaces[skey] = out
 	s.mu.Unlock()
 	return out
+}
+
+// scriptFaceCache keeps the faces per script while one text is shaped:
+// they are looked up for every rune.
+type scriptFaceCache struct {
+	s    *Shaper
+	spec Spec
+	key  string
+	by   map[int][]*fonts.Face
+}
+
+func (c *scriptFaceCache) get(sc int) []*fonts.Face {
+	if f, ok := c.by[sc]; ok {
+		return f
+	}
+	f := c.s.facesForScriptKey(c.spec, c.key, sc)
+	if c.by == nil {
+		c.by = map[int][]*fonts.Face{}
+	}
+	c.by[sc] = f
+	return f
 }
 
 // Metrics are font metrics in px.
@@ -401,7 +432,8 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 	if len(runes) == 0 {
 		return sh
 	}
-	faces := s.Faces(spec)
+	sf := &scriptFaceCache{s: s, spec: spec, key: spec.key()}
+	faces := s.facesKey(spec, sf.key)
 	req := fonts.Request{Weight: spec.Weight, Italic: spec.Italic, Stretch: spec.Stretch}
 	// Bidi levels: like Pango items, runs of one level choose their fonts
 	// separately.
@@ -443,7 +475,7 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 			// Like Pango, spaces keep the font of the preceding text.
 			face = runeFace[i-1]
 		} else {
-			for _, f := range s.facesForScript(spec, runScript[i]) {
+			for _, f := range sf.get(runScript[i]) {
 				if f.HasRune(r) && (f.Info == nil || f.Info.Covers(r)) && f.Loaded() {
 					face = f
 					break
@@ -462,7 +494,7 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 		}
 		runeFace[i] = face
 	}
-	s.clusterFaces(spec, runes, runeFace, sameRun, runScript)
+	s.clusterFaces(sf, runes, runeFace, sameRun, runScript)
 	s.shapeRuns(sh, runeFace, levels, runScript)
 	return sh
 }

@@ -136,6 +136,9 @@ type flatItem struct {
 	// autoHyph maps automatic hyphenation points to the start of their
 	// word (rune indexes).
 	autoHyph map[int]int
+	// hyphW caches the width of the hyphenation character.
+	hyphW    float64
+	hyphWSet bool
 }
 
 type flatLine struct {
@@ -283,10 +286,13 @@ type lineIterator struct {
 	atomics     map[int]*Box
 
 	// text-wrap-style: pretty and balance.
-	collect  *[]breakCand // set while measuring candidate breaks
-	hyphRun  int          // consecutive hyphenated lines so far
-	prevFit  int          // fitness class of the previous line
-	balanced float64      // line width for balance (0: not computed)
+	collect *[]breakCand // set while measuring candidate breaks
+	// Caches of text-wrap-style: pretty (see measureEnd and rateKey).
+	measured map[measureKey]measured
+	rated    map[rateKey]float64
+	hyphRun  int     // consecutive hyphenated lines so far
+	prevFit  int     // fitness class of the previous line
+	balanced float64 // line width for balance (0: not computed)
 }
 
 func (c *Context) newLineIterator(line *Box, cb *Box, cbi cbInfo, y, bottomSpace float64, skip Skip, abs, fixed *absList) *lineIterator {
@@ -513,12 +519,17 @@ func (c *Context) addAutoHyphens(it *flatItem) {
 }
 
 func (it *lineIterator) hyphenWidth(item *flatItem) float64 {
-	h := hyphenChar(item.box.Style)
-	if h == "" {
-		return 0
+	if item.hyphWSet {
+		return item.hyphW
 	}
-	sh := it.c.Shaper.Shape(h, SpecFor(item.box.Style))
-	return sh.Pos[len(sh.Runes)]
+	w := 0.0
+	if h := hyphenChar(item.box.Style); h != "" {
+		sh := it.c.Shaper.Shape(h, SpecFor(item.box.Style))
+		w = sh.Pos[len(sh.Runes)]
+	}
+	// The width only depends on the item's style: measured once.
+	item.hyphW, item.hyphWSet = w, true
+	return w
 }
 
 func hyphenChar(s *css.Style) string {

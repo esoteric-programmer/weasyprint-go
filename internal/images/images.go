@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -12,8 +13,10 @@ import (
 	"image/jpeg"
 	_ "image/png" // register PNG
 	"io"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/fetch"
 )
@@ -221,16 +224,18 @@ func fromImage(img image.Image, url string) (*Image, error) {
 
 // Cache loads and caches images by URL.
 type Cache struct {
-	mu      sync.Mutex
-	images  map[string]*Image
-	failed  map[string]bool
+	mu     sync.Mutex
+	images map[string]*Image
+	failed map[string]bool
+	// errors of prefetched images, reported by Get (in document order).
+	errors  map[string]error
 	Fetcher fetch.Fetcher
 	Warn    func(string)
 }
 
 // NewCache returns an image cache.
 func NewCache(f fetch.Fetcher) *Cache {
-	return &Cache{images: map[string]*Image{}, failed: map[string]bool{}, Fetcher: f}
+	return &Cache{images: map[string]*Image{}, failed: map[string]bool{}, errors: map[string]error{}, Fetcher: f}
 }
 
 // GetOriented returns the image at url transformed by an orientation, or
@@ -256,6 +261,75 @@ func (c *Cache) GetOriented(url string, o Orientation) *Image {
 	return r
 }
 
+// Prefetch loads images ahead of Get: they are fetched in the calling
+// goroutine (fetchers need not be safe for concurrent use) and decoded in
+// parallel. Errors are reported when Get asks for the image.
+func (c *Cache) Prefetch(urls []string) {
+	type job struct {
+		url string
+		res *fetch.Result
+		im  *Image
+		err error
+	}
+	var jobs []*job
+	seen := map[string]bool{}
+	c.mu.Lock()
+	for _, u := range urls {
+		if seen[u] || c.images[u] != nil || c.failed[u] || c.errors[u] != nil {
+			continue
+		}
+		seen[u] = true
+		jobs = append(jobs, &job{url: u})
+	}
+	c.mu.Unlock()
+	if len(jobs) < 2 {
+		return // nothing to gain
+	}
+	for _, j := range jobs {
+		j.res, j.err = c.Fetcher(j.url)
+	}
+	workers := min(runtime.GOMAXPROCS(0), len(jobs))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(jobs) {
+					return
+				}
+				j := jobs[i]
+				if j.err != nil {
+					continue
+				}
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							j.err = fmt.Errorf("internal error: %v", r)
+						}
+					}()
+					j.im, j.err = Decode(j.res.Data, j.res.MimeType, j.url)
+				}()
+			}
+		}()
+	}
+	wg.Wait()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, j := range jobs {
+		if j.err != nil {
+			c.errors[j.url] = j.err
+			continue
+		}
+		if j.im.SVG != nil {
+			j.im.SVG.fetch = c.Get
+		}
+		c.images[j.url] = j.im
+	}
+}
+
 // Get returns the image at url, or nil if it cannot be loaded.
 func (c *Cache) Get(url string) *Image {
 	c.mu.Lock()
@@ -264,6 +338,14 @@ func (c *Cache) Get(url string) *Image {
 		return im
 	}
 	if c.failed[url] {
+		return nil
+	}
+	if err, ok := c.errors[url]; ok {
+		delete(c.errors, url)
+		c.failed[url] = true
+		if c.Warn != nil {
+			c.Warn("Failed to load image at " + shorten(url) + ": " + err.Error())
+		}
 		return nil
 	}
 	res, err := c.Fetcher(url)

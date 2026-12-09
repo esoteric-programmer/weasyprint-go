@@ -233,6 +233,35 @@ type HyphenationRules struct {
 	Left, Right int
 }
 
+// imageURLs returns the URLs of the images of img, embed and object
+// elements, in document order.
+func imageURLs(n *html.Node, base string) []string {
+	var urls []string
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type != html.ElementNode {
+				continue
+			}
+			attr := ""
+			switch c.Tag {
+			case "img", "embed":
+				attr = "src"
+			case "object":
+				attr = "data"
+			}
+			if attr != "" {
+				if src := strings.TrimSpace(c.Get(attr)); src != "" {
+					urls = append(urls, fetch.Resolve(base, src))
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return urls
+}
+
 // hyphenationRules loads user-defined hyphenation rules.
 func hyphenationRules(hrs []HyphenationRules, src Hyphenation, warn func(string)) (*hyphen.Set, error) {
 	if len(hrs) == 0 {
@@ -519,6 +548,8 @@ func (h *HTML) Render(opts *Options) (doc *Document, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The images of the document are decoded in parallel ahead.
+	imgs.Prefetch(imageURLs(h.root, h.BaseURL))
 	builder := layout.NewBuilder(resolver, imgs, h.BaseURL)
 	builder.Warn = warn
 	builder.Shaper = shaper

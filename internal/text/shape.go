@@ -58,7 +58,7 @@ func clusterFits(cl []rune, f *fonts.Font) bool {
 // font when possible: the base's font, or the first font that can draw
 // the whole cluster. Letters missing from the preferred fonts are also
 // drawn with them when their decomposition fits.
-func (s *Shaper) clusterFaces(spec Spec, runes []rune, runeFace []*fonts.Face, sameRun func(int) bool, runScript []int) {
+func (s *Shaper) clusterFaces(sf *scriptFaceCache, runes []rune, runeFace []*fonts.Face, sameRun func(int) bool, runScript []int) {
 	n := len(runes)
 	for i := 0; i < n; {
 		if isMark(runes[i]) || runeFace[i] == nil {
@@ -85,7 +85,7 @@ func (s *Shaper) clusterFaces(spec Spec, runes []rune, runeFace []*fonts.Face, s
 			if j-i > 1 && runeFace[i].Loaded() && clusterFits(cl, runeFace[i].Font) {
 				best = runeFace[i]
 			} else {
-				for _, f := range s.facesForScript(spec, runScript[i]) {
+				for _, f := range sf.get(runScript[i]) {
 					if f == runeFace[i] && decomposable {
 						break
 					}
