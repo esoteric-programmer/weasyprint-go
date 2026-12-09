@@ -103,6 +103,9 @@ type Box struct {
 	RowHeights       []float64
 	CellEmpty        bool
 	CellBroken       bool // cell fragmented at a page break
+	// Hanging marks the preserved spaces of pre-wrap text at the end of
+	// a line: drawn, but not measured for alignment and justification.
+	Hanging bool
 
 	// Navigation.
 	Link          *css.LinkValue

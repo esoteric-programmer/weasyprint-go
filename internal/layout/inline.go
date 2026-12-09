@@ -926,13 +926,15 @@ func (it *lineIterator) buildLine(start, end linePos, x0, textIndent, avail, y f
 	if last {
 		align = style.TextAlignLast()
 	}
+	hang := hangingWidth(line)
+	width -= hang
 	if (align == "justify") && !last {
 		extra := avail - textIndent - width
 		// text-wrap-style: pretty may shrink spaces (see pretty.go).
 		if extra > 0 || (extra < -1e-6 && style.Kw(css.PTextWrapStyle) == "pretty") {
 			if n := countSpaces(line); n > 0 {
 				addJustification(line, extra/float64(n))
-				width = positionInline(line, x0+textIndent)
+				width = positionInline(line, x0+textIndent) - hang
 			}
 		}
 	}
@@ -1026,6 +1028,7 @@ func removeTrailingSpaces(b *Box) bool {
 				return true
 			}
 			collapsible := ws == "normal" || ws == "nowrap" || ws == "pre-line"
+			end := ch.End
 			for ch.End > ch.Start {
 				r := ch.Shaped.Runes[ch.End-1]
 				if (r == ' ' && (collapsible || ws == "pre-wrap")) || r == '\n' {
@@ -1033,6 +1036,23 @@ func removeTrailingSpaces(b *Box) bool {
 					continue
 				}
 				break
+			}
+			if ws == "pre-wrap" && ch.Style.Kw(css.PDirection) != "rtl" {
+				// Spaces of pre-wrap text hang at the end of the line
+				// (trimmed in right-to-left text, like before):
+				// kept in a fragment of their own, which alignment and
+				// justification ignore (CSS Text 3 §4.1.3).
+				hangEnd := ch.End
+				for hangEnd < end && ch.Shaped.Runes[hangEnd] == ' ' {
+					hangEnd++
+				}
+				if hangEnd > ch.End {
+					hb := ch.Copy()
+					hb.Start, hb.End = ch.End, hangEnd
+					hb.Hanging = true
+					hb.Hyphen = ""
+					b.Children = append(b.Children[:i+1], append([]*Box{hb}, b.Children[i+1:]...)...)
+				}
 			}
 			if ch.End > ch.Start {
 				return true
@@ -1193,24 +1213,37 @@ func expandLeaders(b *Box, extra float64) {
 func countSpaces(b *Box) int {
 	n := 0
 	for _, ch := range b.Children {
-		switch ch.Kind {
-		case KText:
+		switch {
+		case ch.Hanging:
+		case ch.Kind == KText:
 			for _, r := range ch.Shaped.Runes[ch.Start:ch.End] {
 				if r == ' ' || r == 0xa0 {
 					n++
 				}
 			}
-		case KInline:
+		case ch.Kind == KInline:
 			n += countSpaces(ch)
 		}
 	}
 	return n
 }
 
+// hangingWidth returns the width of the hanging spaces of a line.
+func hangingWidth(b *Box) float64 {
+	w := 0.0
+	b.Descendants(func(d *Box) {
+		if d.Hanging {
+			w += d.W
+		}
+	})
+	return w
+}
+
 func addJustification(b *Box, spacing float64) {
 	for _, ch := range b.Children {
-		switch ch.Kind {
-		case KText:
+		switch {
+		case ch.Hanging:
+		case ch.Kind == KText:
 			n := 0
 			for _, r := range ch.Shaped.Runes[ch.Start:ch.End] {
 				if r == ' ' || r == 0xa0 {
@@ -1219,7 +1252,7 @@ func addJustification(b *Box, spacing float64) {
 			}
 			ch.JustifySpacing = spacing
 			ch.W += float64(n) * spacing
-		case KInline:
+		case ch.Kind == KInline:
 			addJustification(ch, spacing)
 		}
 	}

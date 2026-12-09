@@ -1,6 +1,7 @@
 package weasyprint
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -186,5 +187,34 @@ func TestBreakAllPrefersGoodBreaks(t *testing.T) {
 				t.Errorf("%s %s: long word lines %q", style, wrap, ls)
 			}
 		}
+	}
+}
+
+// Preserved spaces of pre-wrap text hang at the end of lines: a line of
+// spaces is kept, and they do not move right-aligned text.
+func TestPreWrapHangingSpaces(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} div{font:20px monospace;white-space:pre-wrap}</style>
+<div id=a style="width:24px"> XX</div>
+<div id=b style="width:36px;text-align:right">XX  X</div>`, nil)
+	paras := lineTexts(doc)
+	if len(paras) < 2 {
+		t.Fatalf("paragraphs %q", paras)
+	}
+	if a := paras[len(paras)-2]; len(a) != 2 || a[1] != "XX" {
+		t.Errorf("leading space: lines %q, want a line of space then XX", a)
+	}
+	// The first line of b ends with hanging spaces: XX is still flush
+	// right.
+	var first *layout.Box
+	boxesByID(doc)["b"][0].box.Children[0].Descendants(func(bx *layout.Box) {
+		if bx.Kind == layout.KText && !bx.Hanging && first == nil {
+			first = bx
+		}
+	})
+	if first == nil {
+		t.Fatal("no text in b")
+	}
+	if right := first.X + first.W; math.Abs(right-36) > 0.01 {
+		t.Errorf("first line of right-aligned text ends at %v, want 36", right)
 	}
 }
