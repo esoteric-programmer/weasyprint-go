@@ -60,3 +60,21 @@ func TestSVGViewBoxOnlySize(t *testing.T) {
 		}
 	}
 }
+
+// An SVG image with only a width or a height (and no viewBox) has that
+// intrinsic size and no ratio: the other dimension is the default one.
+func TestSVGSingleDimension(t *testing.T) {
+	src := `<style>@page{size:600px 600px;margin:0} body{margin:0}</style>
+<div><img src="` + svgURI(`height="50"`) + `"></div><div><img src="` + svgURI(`width="80"`) + `"></div>`
+	doc, _ := render(t, src, nil)
+	var got [][2]float64
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KReplaced {
+			got = append(got, [2]float64{b.W, b.H})
+		}
+	})
+	want := [][2]float64{{300, 50}, {80, 150}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("sizes %v, want %v", got, want)
+	}
+}

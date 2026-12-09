@@ -99,6 +99,10 @@ func ParseSVG(data []byte, url string) (*SVG, error) {
 		s.Width, s.Height = h*s.ViewBox[2]/s.ViewBox[3], h
 	case !wok && !hok && s.HasViewBox && Attr(root, "width") == "" && Attr(root, "height") == "":
 		// Only a ratio.
+	case wok && !s.HasViewBox:
+		s.Width = w // an intrinsic width only (like WeasyPrint)
+	case hok && !s.HasViewBox:
+		s.Height = h
 	}
 	return s, nil
 }
