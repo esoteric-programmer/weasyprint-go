@@ -77,6 +77,7 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 	c.LastStringSets = map[string]string{}
 	c.fn = footnotes{enabled: c.Builder != nil && c.Builder.HasFootnotes, state: map[*Box]fnState{}, claim: map[*Box]int{}}
 	contentDone := false
+	stalled := 0
 	for index := 0; index < 100000; index++ {
 		side := "right"
 		if (index%2 == 1) != rtl {
@@ -162,6 +163,16 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 			contentDone = true
 			nextBreak = "any"
 			continue
+		}
+		// Content that makes no progress (a layout bug) would fill
+		// pages until memory runs out: stop after a few repeats.
+		if skipsEqual(res.resume, skip) {
+			if stalled++; stalled >= 3 {
+				c.warn("Layout made no progress on several pages; the rest of the document is dropped")
+				break
+			}
+		} else {
+			stalled = 0
 		}
 		skip = res.resume
 		nextBreak = res.next.Break

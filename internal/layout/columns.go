@@ -136,6 +136,10 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 			}
 			cols = append(cols, res.box)
 			used = math.Max(used, res.box.H)
+			if i > 0 && skipsEqual(res.resume, rs) {
+				// No progress: more columns would repeat this one.
+				break
+			}
 			rs = res.resume
 			if rs == nil {
 				break
@@ -274,7 +278,12 @@ func (c *Context) spanningColumnsLayout(box *Box, bottomSpace float64, skip Skip
 	for gi, g := range groups {
 		gskip := Skip(nil)
 		if gi == 0 && sub != nil {
+			// A run of columns is a container of its own (its first
+			// child has index 0); a spanner is laid out directly.
 			gskip = Skip{0: sub}
+			if g.span {
+				gskip = sub
+			}
 		}
 		if g.span {
 			child := g.kids[0].Copy()

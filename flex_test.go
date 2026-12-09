@@ -3,6 +3,7 @@ package weasyprint
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/layout"
 )
@@ -224,6 +225,47 @@ func TestFlexZeroBasisAutomaticMinimum(t *testing.T) {
 	for _, c := range checks {
 		if c.got < c.min-0.01 || c.got > c.max+0.01 {
 			t.Errorf("%s: %v, want %v to %v (%s)", c.id, c.got, c.min, c.max, c.comment)
+		}
+	}
+}
+
+// Nested multi-column containers whose spanner resumes on a later column
+// made no progress: the columns repeated until memory ran out.
+func TestMulticolSpannerResumeProgresses(t *testing.T) {
+	for _, src := range []string{
+		`<div style="columns:2; column-fill:auto; column-gap:0; width:100px; height:100px">
+  <div style="columns:2; column-gap:0">
+    <div style="column-span:all; height:50px">
+      <div style="height:50px"></div><div style="height:70px"></div><div style="height:80px"></div>
+    </div>
+    <div style="column-span:all; height:10px"></div>
+    <div style="height:120px"></div>
+  </div>
+</div>`,
+		`<div style="columns:2; height:100px; width:100px; column-fill:auto; column-gap:0">
+  <div style="height:40px"></div>
+  <div style="columns:2; width:50px; column-fill:auto; column-gap:0">
+    <div style="column-span:all; height:160px">
+      <div style="height:40px; width:50px"></div>
+      <div style="position:relative; height:120px; width:50px">
+        <div style="position:absolute; height:120px; width:50px"></div>
+      </div>
+    </div>
+  </div>
+</div>`,
+	} {
+		done := make(chan *Document, 1)
+		go func() {
+			doc, _ := render(t, src, nil)
+			done <- doc
+		}()
+		select {
+		case doc := <-done:
+			if len(doc.Pages) != 1 {
+				t.Errorf("%d pages", len(doc.Pages))
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("layout does not finish")
 		}
 	}
 }

@@ -678,8 +678,7 @@ features they do not support (vertical writing modes, `contain`,
 way...), and print reftests expect pages created by overflowing
 absolutely positioned boxes, which neither engine does. WeasyPrint does
 not finish 54 tests in 20 seconds (fragmented grid and flex containers,
-floats and `box-decoration-break: clone` among them), and WeasyPrint-Go runs out of memory on 4 multi-column
-tests (spanners and out-of-flow boxes in fragmented columns).
+floats and `box-decoration-break: clone` among them).
 
 ## License
 

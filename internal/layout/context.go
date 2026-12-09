@@ -13,6 +13,20 @@ import (
 // (or encoded inline positions); a nil Skip means "from the start".
 type Skip map[int]Skip
 
+// skipsEqual reports whether two resume positions are the same.
+func skipsEqual(a, b Skip) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !skipsEqual(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
 func skipFirst(s Skip) (int, Skip) {
 	for k, v := range s {
 		return k, v

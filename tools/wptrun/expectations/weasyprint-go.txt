@@ -7168,8 +7168,8 @@ css/css-break/out-of-flow-in-multicolumn-075.html	FAIL
 css/css-break/out-of-flow-in-multicolumn-076.html	SKIP
 css/css-break/out-of-flow-in-multicolumn-077.html	FAIL
 css/css-break/out-of-flow-in-multicolumn-078.html	FAIL
-css/css-break/out-of-flow-in-multicolumn-079.html	ERROR
-css/css-break/out-of-flow-in-multicolumn-080.html	ERROR
+css/css-break/out-of-flow-in-multicolumn-079.html	FAIL
+css/css-break/out-of-flow-in-multicolumn-080.html	FAIL
 css/css-break/out-of-flow-in-multicolumn-081.html	FAIL
 css/css-break/out-of-flow-in-multicolumn-082.html	FAIL
 css/css-break/out-of-flow-in-multicolumn-083.html	PASS
@@ -9462,8 +9462,8 @@ css/css-multicol/spanner-fragmentation-001.html	FAIL
 css/css-multicol/spanner-fragmentation-002.html	FAIL
 css/css-multicol/spanner-fragmentation-003.html	FAIL
 css/css-multicol/spanner-fragmentation-004.html	FAIL
-css/css-multicol/spanner-fragmentation-005.html	ERROR
-css/css-multicol/spanner-fragmentation-006.html	ERROR
+css/css-multicol/spanner-fragmentation-005.html	FAIL
+css/css-multicol/spanner-fragmentation-006.html	FAIL
 css/css-multicol/spanner-fragmentation-007.html	FAIL
 css/css-multicol/spanner-fragmentation-008.html	FAIL
 css/css-multicol/spanner-fragmentation-009.html	FAIL
