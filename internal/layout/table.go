@@ -715,9 +715,9 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 			var nc *Box
 			if continuing {
 				cs, has := rowSkip[ci]
-				nc, _ = c.layoutCellPagedInf(cell, table, ti, posY, cs, !has)
+				nc, _ = c.layoutCellPagedInf(cell, table, ti, posY, cs, !has, abs, fixed)
 			} else {
-				nc = c.layoutCell(cell, table, ti, posY)
+				nc = c.layoutCell(cell, table, ti, posY, abs, fixed)
 			}
 			cells = append(cells, nc)
 			if cell.Rowspan <= 1 {
@@ -772,7 +772,7 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 			if !math.IsInf(c.PageBottom, 1) {
 				// Split the row: fragment each cell at the page bottom.
 				cellSkips := Skip{}
-				c.unlayoutFootnotes(cells)
+				c.removePlaceholders(cells, abs, fixed)
 				cells = cells[:0]
 				for ci, cell := range row.Children {
 					var cs Skip
@@ -780,7 +780,7 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 					if continuing {
 						cs, has = rowSkip[ci]
 					}
-					nc, rs := c.layoutCellPaged(cell, table, ti, posY, cs, true, !has, bottomSpace)
+					nc, rs := c.layoutCellPaged(cell, table, ti, posY, cs, true, !has, bottomSpace, abs, fixed)
 					cells = append(cells, nc)
 					if rs != nil {
 						cellSkips[ci] = rs
@@ -858,15 +858,17 @@ func indexOfRow(rows []*Box, r *Box) int {
 	return 0
 }
 
-func (c *Context) layoutCell(cell, table *Box, ti *tableInfo, y float64) *Box {
-	nc, _ := c.layoutCellPaged(cell, table, ti, y, nil, false, false, 0)
+func (c *Context) layoutCell(cell, table *Box, ti *tableInfo, y float64, abs, fixed *absList) *Box {
+	nc, _ := c.layoutCellPaged(cell, table, ti, y, nil, false, false, 0, abs, fixed)
 	return nc
 }
 
 // layoutCellPaged lays out a cell. If constrained, the cell content is
 // fragmented at the page bottom and the resume skip is returned. If empty,
-// the cell is a continuation whose content is already finished.
-func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, skip Skip, constrained, empty bool, bottomSpace float64) (*Box, Skip) {
+// the cell is a continuation whose content is already finished. The
+// absolutely positioned descendants whose containing block is outside the
+// table go to abs and fixed.
+func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, skip Skip, constrained, empty bool, bottomSpace float64, abs, fixed *absList) (*Box, Skip) {
 	nc := cell.Copy()
 	resolvePercentages(nc, table.W)
 	nc.MT, nc.MB, nc.ML, nc.MR = 0, 0, 0, 0
@@ -909,7 +911,7 @@ func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, sk
 		c.PageBottom = math.Inf(1)
 	}
 	c.createBFC()
-	res := c.blockContainerLayout(nc, bs, skip, true, &absList{}, &absList{}, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
+	res := c.blockContainerLayout(nc, bs, skip, true, abs, fixed, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
 	c.finishBFC(res.box)
 	c.restoreBottom(saved)
 	out := res.box
@@ -1291,6 +1293,6 @@ type BorderEdge struct {
 }
 
 // layoutCellPagedInf lays out a continued cell without page constraint.
-func (c *Context) layoutCellPagedInf(cell, table *Box, ti *tableInfo, y float64, skip Skip, empty bool) (*Box, Skip) {
-	return c.layoutCellPaged(cell, table, ti, y, skip, false, empty, 0)
+func (c *Context) layoutCellPagedInf(cell, table *Box, ti *tableInfo, y float64, skip Skip, empty bool, abs, fixed *absList) (*Box, Skip) {
+	return c.layoutCellPaged(cell, table, ti, y, skip, false, empty, 0, abs, fixed)
 }

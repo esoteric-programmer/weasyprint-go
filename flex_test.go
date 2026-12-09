@@ -280,3 +280,23 @@ func TestEmptyBackgroundNotPainted(t *testing.T) {
 		t.Error("empty background painted")
 	}
 }
+
+// Absolutely positioned boxes in table cells, whose containing block is
+// outside the table, are laid out.
+func TestAbsoluteInTableCell(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div style="display:table"><div id=a style="position:absolute;left:10px;top:20px;width:50px;height:30px"></div></div>
+<table><tr><td><div id=b style="position:absolute;left:0;top:100px;width:40px;height:40px"></div></td></tr></table>`, nil)
+	b := boxesByID(doc)
+	for id, want := range map[string][4]float64{"a": {10, 20, 50, 30}, "b": {0, 100, 40, 40}} {
+		p := b[id]
+		if len(p) == 0 {
+			t.Errorf("%s: not laid out", id)
+			continue
+		}
+		box := p[len(p)-1].box
+		if got := [4]float64{box.X, box.Y, box.W, box.H}; got != want {
+			t.Errorf("%s: %v, want %v", id, got, want)
+		}
+	}
+}
