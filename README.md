@@ -635,7 +635,9 @@ suite shared by browser vendors: a test passes when it renders to the same
 pixels as its reference page (within the tolerance of its
 `<meta name=fuzzy>`). The pages are served by a local HTTP server,
 rendered with the command line, rasterized with `pdftoppm` (Poppler) at 96
-dpi without anti-aliasing, and compared. Ordinary reftests are compared in
+dpi without anti-aliasing at 4× the resolution and averaged down, and
+compared, ignoring differences smaller than a quarter-pixel shift
+(browsers snap boxes to whole pixels). Ordinary reftests are compared in
 an 800×600 viewport (the first page of an 800×600px page without margins,
 screen media); print reftests (`*-print.html`) on 5in×3in pages with
 0.5in margins, all pages. Tests needing JavaScript, server substitutions
@@ -663,15 +665,15 @@ needing JavaScript excluded (757):
 
 | Directory | Tests | WeasyPrint-Go | WeasyPrint | Only Go passes | Only WeasyPrint passes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `css/CSS2` | 5933 | 2651 (45%) | 2853 (48%) | 165 | 367 |
-| `css/css-break` | 1191 | 160 (13%) | 162 (14%) | 48 | 50 |
-| `css/css-flexbox` | 958 | 474 (49%) | 513 (54%) | 60 | 99 |
-| `css/css-images` | 425 | 195 (46%) | 88 (21%) | 117 | 10 |
-| `css/css-multicol` | 404 | 86 (21%) | 93 (23%) | 13 | 20 |
-| `css/css-page` | 223 | 84 (38%) | 110 (49%) | 12 | 38 |
-| `css/css-sizing` | 572 | 95 (17%) | 98 (17%) | 14 | 17 |
-| `css/css-text` | 1452 | 492 (34%) | 630 (43%) | 88 | 226 |
-| total | 11158 | 4237 (38%) | 4547 (41%) | 517 | 827 |
+| `css/CSS2` | 5933 | 4431 (75%) | 4472 (75%) | 194 | 235 |
+| `css/css-break` | 1191 | 167 (14%) | 171 (14%) | 48 | 52 |
+| `css/css-flexbox` | 958 | 544 (57%) | 588 (61%) | 62 | 106 |
+| `css/css-images` | 425 | 218 (51%) | 107 (25%) | 123 | 12 |
+| `css/css-multicol` | 404 | 110 (27%) | 119 (29%) | 18 | 27 |
+| `css/css-page` | 223 | 94 (42%) | 114 (51%) | 15 | 35 |
+| `css/css-sizing` | 572 | 139 (24%) | 138 (24%) | 16 | 15 |
+| `css/css-text` | 1452 | 754 (52%) | 717 (49%) | 148 | 111 |
+| total | 11158 | 6457 (58%) | 6426 (58%) | 624 | 593 |
 
 Browsers pass most of these tests; many failures of both engines are
 features they do not support (vertical writing modes, `contain`,
