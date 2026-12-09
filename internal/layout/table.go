@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"sort"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/css"
 )
@@ -1295,4 +1296,176 @@ type BorderEdge struct {
 // layoutCellPagedInf lays out a continued cell without page constraint.
 func (c *Context) layoutCellPagedInf(cell, table *Box, ti *tableInfo, y float64, skip Skip, empty bool, abs, fixed *absList) (*Box, Skip) {
 	return c.layoutCellPaged(cell, table, ti, y, skip, false, empty, 0, abs, fixed)
+}
+
+// CollapsedSegment is a collapsed border to draw: a line of Width from
+// (X1, Y1) to (X2, Y2), vertical or horizontal.
+type CollapsedSegment struct {
+	X1, Y1, X2, Y2 float64
+	Width          float64
+	Style          string
+	Color          css.Color
+	Vertical       bool
+	score          [3]int
+}
+
+// mergeable reports whether b continues a on the same line with the same
+// border and score.
+func (a CollapsedSegment) mergeable(b CollapsedSegment) bool {
+	if a.Vertical != b.Vertical || a.Width != b.Width || a.Style != b.Style || a.Color != b.Color || a.score != b.score {
+		return false
+	}
+	if a.Vertical {
+		return a.X1 == b.X1 && b.Y1 <= a.Y2+1e-9 && b.Y2 >= a.Y1-1e-9
+	}
+	return a.Y1 == b.Y1 && b.X1 <= a.X2+1e-9 && b.X2 >= a.X1-1e-9
+}
+
+// CollapsedSegments returns the collapsed borders of a laid-out table
+// fragment, as segments along its grid lines, the stronger borders last
+// (WeasyPrint's draw_collapsed_borders).
+func (cb *collapsedBorders) CollapsedSegments(t *Box) []CollapsedSegment {
+	type fragRow struct {
+		y, h           float64
+		g              int // row index in the whole table
+		header, footer bool
+		broken         bool // continued from the previous page
+		cutEnd         bool // continued on the next page
+	}
+	var rows []fragRow
+	for _, grp := range t.Children {
+		if grp.Kind != KRowGroup {
+			continue
+		}
+		for _, row := range grp.Children {
+			g, ok := cb.rowIndex[row.Original()]
+			if !ok {
+				continue
+			}
+			rows = append(rows, fragRow{row.Y, row.H, g, grp.IsHeader, grp.IsFooter, row.NoStartDecor, row.NoEndDecor})
+		}
+	}
+	ncols := min(cb.ncols, len(t.ColumnPositions), len(t.ColumnWidths))
+	if len(rows) == 0 || ncols == 0 {
+		return nil
+	}
+	colPos := append(append([]float64{}, t.ColumnPositions[:ncols]...), t.ColumnPositions[ncols-1]+t.ColumnWidths[ncols-1])
+	if t.Style.Kw(css.PDirection) == "rtl" {
+		// Columns run from the right: their left edges are the positions.
+		colPos = make([]float64, ncols+1)
+		for i := 0; i < ncols; i++ {
+			colPos[i] = t.ColumnPositions[i] + t.ColumnWidths[i]
+		}
+		colPos[ncols] = t.ColumnPositions[ncols-1]
+	}
+	n := len(rows)
+	rowPos := make([]float64, n+1)
+	for i, r := range rows {
+		rowPos[i] = r.y
+	}
+	rowPos[n] = rows[n-1].y + rows[n-1].h
+	// Horizontal line above fragment row y (y == n: below the last row).
+	line := func(y int) int {
+		switch {
+		case y == n:
+			return rows[n-1].g + 1
+		case y > 0 && rows[y-1].header && !rows[y].header:
+			return rows[y-1].g + 1
+		}
+		return rows[y].g
+	}
+	hasHeader := rows[0].header
+	hasFooter := rows[n-1].footer
+	skipTop := !hasHeader && rows[0].broken
+	skipBottom := !hasFooter && rows[n-1].cutEnd
+	spec := func(b borderSpec) (float64, [3]int) {
+		w := cb.width(b)
+		hidden := 0
+		if b.style == "hidden" {
+			hidden = 1
+		}
+		return w, [3]int{hidden, int(math.Round(w * 1000)), styleScore[b.style]}
+	}
+	hWidth := func(y, x int) float64 {
+		if x < 0 || x >= ncols {
+			return 0
+		}
+		return cb.width(cb.horizontal[line(y)][x])
+	}
+	vWidth := func(y, x int) float64 {
+		if y < 0 || y >= n {
+			return 0
+		}
+		return cb.width(cb.vertical[rows[y].g][x])
+	}
+	var segs []CollapsedSegment
+	addVertical := func(x, y int) {
+		b := cb.vertical[rows[y].g][x]
+		w, score := spec(b)
+		if w == 0 || b.color.IsTransparent() {
+			return
+		}
+		y1, y2 := rowPos[y], rowPos[y+1]
+		if y != 0 || !skipTop {
+			y1 -= math.Max(hWidth(y, x-1), hWidth(y, x)) / 2
+		}
+		if y != n-1 || !skipBottom {
+			y2 += math.Max(hWidth(y+1, x-1), hWidth(y+1, x)) / 2
+		}
+		segs = append(segs, CollapsedSegment{colPos[x], y1, colPos[x], y2, w, b.style, b.color, true, score})
+	}
+	addHorizontal := func(x, y int) {
+		if (y == 0 && skipTop) || (y == n && skipBottom) {
+			return
+		}
+		b := cb.horizontal[line(y)][x]
+		w, score := spec(b)
+		if w == 0 || b.color.IsTransparent() {
+			return
+		}
+		before := math.Max(vWidth(y-1, x), vWidth(y, x)) / 2
+		after := math.Max(vWidth(y-1, x+1), vWidth(y, x+1)) / 2
+		x1, x2 := colPos[x]-before, colPos[x+1]+after
+		if x2 < x1 {
+			x1, x2 = colPos[x+1]-after, colPos[x]+before
+		}
+		segs = append(segs, CollapsedSegment{x1, rowPos[y], x2, rowPos[y], w, b.style, b.color, false, score})
+	}
+	for x := 0; x < ncols; x++ {
+		addHorizontal(x, 0)
+	}
+	for y := 0; y < n; y++ {
+		addVertical(0, y)
+		for x := 0; x < ncols; x++ {
+			addVertical(x+1, y)
+			addHorizontal(x, y+1)
+		}
+	}
+	sort.SliceStable(segs, func(i, j int) bool {
+		a, b := segs[i].score, segs[j].score
+		for k := range a {
+			if a[k] != b[k] {
+				return a[k] < b[k]
+			}
+		}
+		return false
+	})
+	// Segments of a border running over several rows or columns are
+	// drawn as one line (the same shape, without seams).
+	var out []CollapsedSegment
+	for _, sg := range segs {
+		merged := false
+		for i := len(out) - 1; i >= 0 && out[i].score == sg.score; i-- {
+			if o := &out[i]; o.mergeable(sg) {
+				o.X1, o.Y1 = math.Min(o.X1, sg.X1), math.Min(o.Y1, sg.Y1)
+				o.X2, o.Y2 = math.Max(o.X2, sg.X2), math.Max(o.Y2, sg.Y2)
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			out = append(out, sg)
+		}
+	}
+	return out
 }

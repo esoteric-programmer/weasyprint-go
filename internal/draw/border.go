@@ -400,30 +400,80 @@ func (cv *canvas) drawBoxShadow(box roundedBox, tx, ty, blur, spread float64, co
 // drawCollapsedBorders draws the borders of a table in the collapsing
 // border model.
 func (cv *canvas) drawCollapsedBorders(t *layout.Box) {
-	if t.Style.Kw(css.PVisibility) != "visible" {
+	if t.Style.Kw(css.PVisibility) != "visible" || t.Collapse == nil {
 		return
 	}
-	for _, g := range t.Children {
-		if g.Kind != layout.KRowGroup {
-			continue
+	// Segments along the grid lines, like WeasyPrint.
+	for _, seg := range t.Collapse.CollapsedSegments(t) {
+		style := seg.Style
+		switch style {
+		case "inset":
+			style = "ridge"
+		case "outset":
+			style = "groove"
 		}
-		for _, row := range g.Children {
-			for _, cell := range row.Children {
-				edges := t.Collapse.CellEdges(cell)
-				br := borderRect(cell)
-				// Cell border boxes start on grid lines: center the borders.
-				outer := rect{br.x - edges[3].Width/2, br.y - edges[0].Width/2,
-					br.w + (edges[3].Width+edges[1].Width)/2, br.h + (edges[0].Width+edges[2].Width)/2}
-				var sides [4]sideInfo
-				for i, e := range edges {
-					sides[i] = sideInfo{e.Width, e.Style, e.Color}
-				}
-				// Each shared edge would be drawn twice; draw top/left always
-				// and bottom/right only on the table edge or when it differs.
-				cv.drawBorderSides(outer, [4][2]float64{}, sides)
-			}
+		side := 0
+		if seg.Vertical {
+			side = 3
+		}
+		cv.c.Save()
+		cv.drawLine(seg.X1, seg.Y1, seg.X2, seg.Y2, seg.Width, style, styledColor(style, seg.Color, side))
+		cv.c.Restore()
+	}
+}
+
+// drawLine strokes a horizontal or vertical border line (WeasyPrint's
+// draw_line).
+func (cv *canvas) drawLine(x1, y1, x2, y2, width float64, style string, colors [2]css.Color) {
+	vertical := x1 == x2
+	line := func(off float64) {
+		if vertical {
+			cv.c.MoveTo(x1+off, y1)
+			cv.c.LineTo(x2+off, y2)
+		} else {
+			cv.c.MoveTo(x1, y1+off)
+			cv.c.LineTo(x2, y2+off)
 		}
 	}
+	if style == "solid" {
+		// The rectangle of the stroke: filled rectangles are rendered
+		// the same way as backgrounds at fractional positions.
+		cv.setFill(colors[0])
+		if vertical {
+			cv.c.Rect(x1-width/2, math.Min(y1, y2), width, math.Abs(y2-y1))
+		} else {
+			cv.c.Rect(math.Min(x1, x2), y1-width/2, math.Abs(x2-x1), width)
+		}
+		cv.c.Fill()
+		return
+	}
+	if style != "ridge" && style != "groove" {
+		cv.setStroke(colors[0])
+	}
+	switch style {
+	case "dashed":
+		cv.c.SetDash([]float64{5 * width}, 0)
+	case "dotted":
+		cv.c.SetLineCap(1)
+		cv.c.SetDash([]float64{0, 2 * width}, 0)
+	}
+	switch style {
+	case "double":
+		cv.c.SetLineWidth(width / 3)
+		line(-width / 3)
+		line(width / 3)
+	case "ridge", "groove":
+		cv.c.SetLineWidth(width / 2)
+		cv.setStroke(colors[0])
+		line(width / 4)
+		cv.c.Stroke()
+		cv.setStroke(colors[1])
+		line(-width / 4)
+	default:
+		cv.c.SetLineWidth(width)
+		line(0)
+	}
+	cv.c.Stroke()
 }
 
 // drawColumnRules draws column rules between the columns of a multi-column

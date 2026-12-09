@@ -7,8 +7,13 @@
 // (or different ones for mismatch), within the tolerance of a
 // <meta name=fuzzy> element. The pages are served from a local HTTP
 // server (tests use absolute paths like /fonts/ahem.css), rendered to PDF
-// by the engine's command line, and rasterized with pdftoppm at 96 dpi
-// (one pixel per CSS pixel).
+// by the engine's command line, and rasterized with pdftoppm without
+// anti-aliasing at 4×96 dpi, then averaged down to 96 dpi (one pixel per
+// CSS pixel). Browsers snap boxes to whole pixels, these engines do not:
+// differences smaller than the coverage of a quarter-pixel shift are
+// ignored, so that a box at a fractional position matches its reference
+// however the rasterizer rounds it (images and rectangles are rounded
+// differently), while any shift of a whole pixel fails.
 //
 // Like in browsers, ordinary reftests are compared in an 800×600 viewport:
 // they are rendered on 800×600px pages without margins in the screen
@@ -462,11 +467,18 @@ func firstLine(s string, err error) string {
 }
 
 // rasterize renders the pages of a PDF file at 96 dpi.
+// Rasterization: scale× the resolution, averaged down.
+const scale = 4
+
+// subpixel is the largest difference of a pixel ignored by comparisons:
+// the coverage of shifts by a quarter pixel in both directions.
+const subpixel = 255 * 7 / 16
+
 func rasterize(pdf, tmp string, id int64) ([]*image.RGBA, error) {
 	prefix := filepath.Join(tmp, fmt.Sprintf("r%d", id))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "pdftoppm", "-r", "96", "-aa", "no", "-aaVector", "no", pdf, prefix).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "pdftoppm", "-r", strconv.Itoa(96*scale), "-aa", "no", "-aaVector", "no", pdf, prefix).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("pdftoppm: %v %s", err, firstLine(string(out), err))
 	}
@@ -488,6 +500,8 @@ func rasterize(pdf, tmp string, id int64) ([]*image.RGBA, error) {
 	return imgs, nil
 }
 
+// readPPM reads a PPM file rasterized at scale× 96 dpi, as a 96 dpi image
+// (each pixel the average of scale×scale pixels).
 func readPPM(name string) (*image.RGBA, error) {
 	data, err := os.ReadFile(name)
 	if err != nil {
@@ -516,18 +530,34 @@ func readPPM(name string) (*image.RGBA, error) {
 	if len(data)-i < w*h*3 {
 		return nil, errors.New("truncated PPM file")
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	src := data[i:]
-	for k := 0; k < w*h; k++ {
-		img.Pix[4*k], img.Pix[4*k+1], img.Pix[4*k+2], img.Pix[4*k+3] = src[3*k], src[3*k+1], src[3*k+2], 255
+	ow, oh := w/scale, h/scale
+	img := image.NewRGBA(image.Rect(0, 0, ow, oh))
+	for y := 0; y < oh; y++ {
+		for x := 0; x < ow; x++ {
+			var sum [3]int
+			for dy := 0; dy < scale; dy++ {
+				row := ((y*scale+dy)*w + x*scale) * 3
+				for dx := 0; dx < scale; dx++ {
+					k := row + dx*3
+					sum[0] += int(src[k])
+					sum[1] += int(src[k+1])
+					sum[2] += int(src[k+2])
+				}
+			}
+			o := (y*ow + x) * 4
+			n := scale * scale
+			img.Pix[o], img.Pix[o+1], img.Pix[o+2], img.Pix[o+3] = uint8((sum[0]+n/2)/n), uint8((sum[1]+n/2)/n), uint8((sum[2]+n/2)/n), 255
+		}
 	}
 	return img, nil
 }
 
 // compare returns the largest channel difference and the number of
-// different pixels of two sets of pages (-1, -1 if the pages differ in
+// different pixels of two sets of pages, ignoring differences up to
+// ignore (-1, -1 if the pages differ in
 // number or size).
-func compare(a, b []*image.RGBA, only []int) (int, int) {
+func compare(a, b []*image.RGBA, only []int, ignore int) (int, int) {
 	if len(a) != len(b) {
 		return -1, -1
 	}
@@ -549,7 +579,7 @@ func compare(a, b []*image.RGBA, only []int) (int, int) {
 				}
 				d = max(d, x)
 			}
-			if d > 0 {
+			if d > ignore {
 				count++
 				maxDiff = max(maxDiff, d)
 			}
@@ -595,7 +625,12 @@ func (r *renderer) run(t *test, saveDir string) result {
 		if !ok {
 			f = t.fuzzy[""]
 		}
-		d, n := compare(tp.imgs, rp.imgs, t.pages)
+		// Mismatches must differ visibly: no difference is ignored.
+		ignore := subpixel
+		if rf.mismatch {
+			ignore = 0
+		}
+		d, n := compare(tp.imgs, rp.imgs, t.pages, ignore)
 		same := d >= 0 && d <= f.maxDiff && n <= f.maxPixels
 		if rf.mismatch == same {
 			res.status = Fail

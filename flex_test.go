@@ -300,3 +300,28 @@ func TestAbsoluteInTableCell(t *testing.T) {
 		}
 	}
 }
+
+// Collapsed borders are drawn along the grid lines, a border running
+// over several rows as one line.
+func TestCollapsedBorderSegments(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<table style="border-collapse:collapse;border-left:10px solid black">
+<tr><td style="height:20px;width:30px"></td></tr><tr><td style="height:20px;width:30px"></td></tr></table>`, nil)
+	var table *layout.Box
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KTable {
+			table = b
+		}
+	})
+	if table == nil {
+		t.Fatal("no table")
+	}
+	segs := table.Collapse.CollapsedSegments(table)
+	if len(segs) != 1 {
+		t.Fatalf("%d segments: %+v", len(segs), segs)
+	}
+	s := segs[0]
+	if !s.Vertical || s.Width != 10 || s.Y2-s.Y1 < 40 || s.Style != "solid" {
+		t.Errorf("segment %+v", s)
+	}
+}
