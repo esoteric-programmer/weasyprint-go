@@ -60,6 +60,7 @@ Options (the same as WeasyPrint's CLI, plus `--page-size` and
 | `--optimize-images` | Accepted: other images than JPEG are always compressed losslessly, and JPEG images are kept unchanged (WeasyPrint re-encodes them at quality 75) |
 | `-j`, `--jpeg-quality Q` | Re-encode JPEG images with this quality (0–95) |
 | `-D`, `--dpi DPI` | Maximum resolution of embedded images |
+| `--compression-level N` | zlib level of compressed PDF streams, 1 (fastest) to 9 (smallest, WeasyPrint's level); 5 by default |
 | `--full-fonts` | Embed whole fonts instead of subsets |
 | `--hinting` | Keep hinting in embedded fonts |
 | `-c`, `--cache-folder DIR` | Store downloaded resources for later renderings |
@@ -155,7 +156,8 @@ so a `URLFetcher` is never called concurrently by one render, and the
 output is the same bytes whatever the number of CPUs. Streams are
 compressed at zlib level 5 rather than WeasyPrint's level 9: photos
 compress to the same size about twice as fast, text streams are about
-9% larger.
+9% larger. Choose another level with `--compression-level` or
+`PDFOptions.CompressionLevel`.
 
 Paragraphs with `text-wrap-style: pretty` keep the widths of measured
 lines and the ratings of break points while the paragraph is broken

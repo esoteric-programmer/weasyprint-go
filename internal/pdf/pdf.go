@@ -127,7 +127,7 @@ func writeString(w *bytes.Buffer, s string) {
 				b = append(b, byte(r>>8), byte(r))
 			}
 		}
-		writeValue(w, HexString(b))
+		writeValue(w, HexString(b), 0) // no stream inside
 		return
 	}
 	w.WriteByte('(')
@@ -148,7 +148,7 @@ func writeString(w *bytes.Buffer, s string) {
 	w.WriteByte(')')
 }
 
-func writeValue(w *bytes.Buffer, v any) {
+func writeValue(w *bytes.Buffer, v any, level int) {
 	switch v := v.(type) {
 	case nil:
 		w.WriteString("null")
@@ -182,7 +182,7 @@ func writeValue(w *bytes.Buffer, v any) {
 			if i > 0 {
 				w.WriteByte(' ')
 			}
-			writeValue(w, item)
+			writeValue(w, item, level)
 		}
 		w.WriteByte(']')
 	case []float64:
@@ -204,7 +204,7 @@ func writeValue(w *bytes.Buffer, v any) {
 		for _, k := range keys {
 			writeName(w, k)
 			w.WriteByte(' ')
-			writeValue(w, v[k])
+			writeValue(w, v[k], level)
 		}
 		w.WriteString(">>")
 	case *Stream:
@@ -215,7 +215,7 @@ func writeValue(w *bytes.Buffer, v any) {
 		}
 		if v.Compress {
 			var buf bytes.Buffer
-			zw, _ := zlib.NewWriterLevel(&buf, CompressionLevel)
+			zw, _ := zlib.NewWriterLevel(&buf, level)
 			zw.Write(data)
 			zw.Close()
 			data = buf.Bytes()
@@ -226,26 +226,27 @@ func writeValue(w *bytes.Buffer, v any) {
 			}
 		}
 		dict["Length"] = len(data)
-		writeValue(w, dict)
+		writeValue(w, dict, level)
 		w.WriteString("\nstream\n")
 		w.Write(data)
 		w.WriteString("\nendstream")
 	case *Content:
-		writeValue(w, &Stream{Dict: v.Dict, Data: v.Bytes(), Compress: v.Compress})
+		writeValue(w, &Stream{Dict: v.Dict, Data: v.Bytes(), Compress: v.Compress}, level)
 	default:
 		panic(fmt.Sprintf("pdf: cannot serialize %T", v))
 	}
 }
 
-// CompressionLevel is the zlib level of compressed streams: 5 compresses
-// almost as well as 9 (WeasyPrint's level) in a fraction of the time.
-const CompressionLevel = 5
+// DefaultCompressionLevel is the default zlib level of compressed
+// streams: 5 compresses almost as well as 9 (WeasyPrint's level) in a
+// fraction of the time.
+const DefaultCompressionLevel = 5
 
 // serializeAll serializes the objects (index 0 is unused). The objects
 // are serialized (and their streams compressed) in parallel: they are
 // only read, and each one gets its own buffer, so the output does not
 // depend on the scheduling.
-func (d *Document) serializeAll() [][]byte {
+func (d *Document) serializeAll(level int) [][]byte {
 	n := len(d.objects)
 	data := make([][]byte, n)
 	workers := min(runtime.GOMAXPROCS(0), n)
@@ -267,7 +268,7 @@ func (d *Document) serializeAll() [][]byte {
 				if i >= n {
 					return
 				}
-				data[i] = Serialize(d.objects[i])
+				data[i] = serialize(d.objects[i], level)
 			}
 		}(w)
 	}
@@ -281,10 +282,15 @@ func (d *Document) serializeAll() [][]byte {
 	return data
 }
 
-// Serialize returns the PDF syntax for a value.
+// Serialize returns the PDF syntax for a value, compressing streams at
+// the default level.
 func Serialize(v any) []byte {
+	return serialize(v, DefaultCompressionLevel)
+}
+
+func serialize(v any, level int) []byte {
 	var b bytes.Buffer
-	writeValue(&b, v)
+	writeValue(&b, v, level)
 	return b.Bytes()
 }
 
@@ -299,6 +305,9 @@ type WriteOptions struct {
 	// cross-reference stream when the version is 1.5 or later, like
 	// pydyf.
 	Compress bool
+	// Level is the zlib level of compressed streams (1 to 9); 0 is
+	// DefaultCompressionLevel.
+	Level int
 }
 
 // VersionAtLeast reports whether version v is at least min ("1.5"...).
@@ -324,7 +333,11 @@ func (d *Document) Write(out io.Writer, root, info Ref, opts WriteOptions) error
 	}
 	fmt.Fprintf(&w, "%%PDF-%s\n%%\xf0\x9f\x96\xa4\n", version)
 	n := len(d.objects)
-	data := d.serializeAll()
+	level := opts.Level
+	if level == 0 {
+		level = DefaultCompressionLevel
+	}
+	data := d.serializeAll(level)
 	var id Array
 	if opts.Identifier != nil || opts.AutoID {
 		h := md5.New()
@@ -339,7 +352,7 @@ func (d *Document) Write(out io.Writer, root, info Ref, opts WriteOptions) error
 		id = Array{String(first), String(hash)}
 	}
 	if opts.Compress && VersionAtLeast(version, "1.5") {
-		return d.writeCompressed(out, &w, data, root, info, id)
+		return d.writeCompressed(out, &w, data, root, info, id, level)
 	}
 	offsets := make([]int, n)
 	for i := 1; i < n; i++ {
@@ -361,7 +374,7 @@ func (d *Document) Write(out io.Writer, root, info Ref, opts WriteOptions) error
 		trailer["ID"] = id
 	}
 	w.WriteString("trailer\n")
-	writeValue(&w, trailer)
+	writeValue(&w, trailer, level)
 	fmt.Fprintf(&w, "\nstartxref\n%d\n%%%%EOF\n", xref)
 	_, err := out.Write(w.Bytes())
 	return err
@@ -369,7 +382,7 @@ func (d *Document) Write(out io.Writer, root, info Ref, opts WriteOptions) error
 
 // writeCompressed writes the objects that are not streams in an object
 // stream, and a cross-reference stream.
-func (d *Document) writeCompressed(out io.Writer, w *bytes.Buffer, data [][]byte, root, info Ref, id Array) error {
+func (d *Document) writeCompressed(out io.Writer, w *bytes.Buffer, data [][]byte, root, info Ref, id Array, level int) error {
 	n := len(data)
 	type entry struct{ kind, a, b int }
 	xref := make([]entry, n+2)
@@ -398,7 +411,7 @@ func (d *Document) writeCompressed(out io.Writer, w *bytes.Buffer, data [][]byte
 		Data: append([]byte(head+"\n"), objStm.Bytes()...), Compress: true}
 	xref[n] = entry{1, w.Len(), 0}
 	fmt.Fprintf(w, "%d 0 obj\n", n)
-	writeValue(w, stm)
+	writeValue(w, stm, level)
 	w.WriteString("\nendobj\n")
 	xrefPos := w.Len()
 	xref[n+1] = entry{1, xrefPos, 0}
@@ -429,7 +442,7 @@ func (d *Document) writeCompressed(out io.Writer, w *bytes.Buffer, data [][]byte
 		dict["ID"] = id
 	}
 	fmt.Fprintf(w, "%d 0 obj\n", n+1)
-	writeValue(w, &Stream{Dict: dict, Data: rows.Bytes(), Compress: true})
+	writeValue(w, &Stream{Dict: dict, Data: rows.Bytes(), Compress: true}, level)
 	fmt.Fprintf(w, "\nendobj\nstartxref\n%d\n%%%%EOF\n", xrefPos)
 	_, err := out.Write(w.Bytes())
 	return err

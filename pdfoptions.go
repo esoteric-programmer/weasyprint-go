@@ -57,6 +57,11 @@ type PDFOptions struct {
 	// Zoom scales the pages in the PDF (1 by default). Like in
 	// WeasyPrint, physical CSS units are then "wrong".
 	Zoom float64
+	// CompressionLevel is the zlib level of compressed PDF streams, from
+	// 1 (fastest) to 9 (smallest, WeasyPrint's level); 0 means 5, which
+	// compresses almost as well as 9 in a fraction of the time. Streams
+	// are not compressed at all with Options.Uncompressed.
+	CompressionLevel int
 }
 
 // Attachment is a file embedded in the PDF.
@@ -127,8 +132,9 @@ func PDFVariants() []string { return draw.VariantNames() }
 func (d *Document) pdfDrawOptions(o *PDFOptions) (draw.Options, error) {
 	m := d.Metadata
 	do := draw.Options{
-		Compress: d.compress,
-		Producer: "WeasyPrint-Go " + Version,
+		Compress:         d.compress,
+		CompressionLevel: o.CompressionLevel,
+		Producer:         "WeasyPrint-Go " + Version,
 		Metadata: draw.Metadata{
 			Title: m.Title, Authors: m.Authors, Description: m.Description, Keywords: m.Keywords,
 			Generator: m.Generator, Created: m.Created, Modified: m.Modified, Lang: m.Lang,
@@ -148,6 +154,9 @@ func (d *Document) pdfDrawOptions(o *PDFOptions) (draw.Options, error) {
 		FullFonts:      o.FullFonts,
 		Hinting:        o.Hinting,
 		Zoom:           o.Zoom,
+	}
+	if o.CompressionLevel < 0 || o.CompressionLevel > 9 {
+		return do, fmt.Errorf("weasyprint: invalid compression level %d (1 to 9)", o.CompressionLevel)
 	}
 	if o.Identifier != "" {
 		do.Identifier = []byte(o.Identifier)

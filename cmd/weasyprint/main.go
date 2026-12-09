@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,7 @@ func main() {
 	optimizeImages := c.boolean("", "optimize-images", "optimize size of embedded images with no quality loss")
 	jpegQuality := c.str("j", "jpeg-quality", "", "JPEG quality between 0 (worst) to 95 (best)")
 	dpi := c.str("D", "dpi", "", "set maximum resolution of images embedded in the PDF")
+	compressionLevel := c.str("", "compression-level", "5", "zlib level of compressed PDF streams, from 1 (fastest) to 9 (smallest)")
 	fullFonts := c.boolean("", "full-fonts", "embed unmodified font files when possible")
 	hinting := c.boolean("", "hinting", "keep hinting information in embedded fonts")
 	cache := c.str("c", "cache-folder", "", "store remote resources in a folder to reuse them in later renderings")
@@ -286,6 +288,11 @@ func main() {
 		if _, err := fmt.Sscan(*jpegQuality, &po.JPEGQuality); err != nil {
 			fail(2, "invalid JPEG quality "+*jpegQuality)
 		}
+	}
+	if l, err := strconv.Atoi(*compressionLevel); err != nil || l < 1 || l > 9 {
+		fail(2, "invalid compression level "+*compressionLevel+" (expected 1 to 9)")
+	} else {
+		po.CompressionLevel = l
 	}
 	if *dpi != "" {
 		if _, err := fmt.Sscan(*dpi, &po.DPI); err != nil {

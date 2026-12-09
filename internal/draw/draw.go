@@ -32,7 +32,10 @@ type Metadata struct {
 // Options controls PDF output.
 type Options struct {
 	Compress bool
-	Metadata Metadata
+	// CompressionLevel is the zlib level of compressed streams (1 to 9);
+	// 0 is pdf.DefaultCompressionLevel.
+	CompressionLevel int
+	Metadata         Metadata
 	// Producer is written in the document information dictionary.
 	Producer string
 	// Version is the PDF version ("1.7" by default).
@@ -268,7 +271,7 @@ func Write(w io.Writer, pages []*layout.Page, shaper *text.Shaper, imgs *images.
 	}
 	r.doc.Version = opts.Version
 	return r.doc.Write(w, rootRef, infoRef, pdf.WriteOptions{
-		Identifier: opts.Identifier, AutoID: opts.AutoIdentifier, Compress: opts.Compress})
+		Identifier: opts.Identifier, AutoID: opts.AutoIdentifier, Compress: opts.Compress, Level: opts.CompressionLevel})
 }
 
 // addOutputIntent adds the output intent and its ICC profile, like

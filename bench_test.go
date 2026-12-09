@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"math"
 	"math/rand"
 	"strings"
@@ -158,5 +159,30 @@ func TestOutputIsDeterministic(t *testing.T) {
 	_, b := timeRender(t, src)
 	if !bytes.Equal(a, b) {
 		t.Fatal("two renders differ")
+	}
+}
+
+// The compression level changes the size of the PDF, 0 is the default
+// level (5), and levels out of range are rejected.
+func TestCompressionLevel(t *testing.T) {
+	doc, err := HTMLFromString(prettyTextHTML(20, 100, "auto"), "").Render(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := map[int]int{}
+	for _, l := range []int{0, 1, 5, 9} {
+		var b bytes.Buffer
+		if err := doc.WritePDFWithOptions(&b, PDFOptions{CompressionLevel: l}); err != nil {
+			t.Fatal(err)
+		}
+		size[l] = b.Len()
+	}
+	if size[0] != size[5] || !(size[1] > size[5] && size[5] > size[9]) {
+		t.Errorf("sizes by level: %v", size)
+	}
+	for _, l := range []int{-1, 10} {
+		if err := doc.WritePDFWithOptions(io.Discard, PDFOptions{CompressionLevel: l}); err == nil {
+			t.Errorf("level %d accepted", l)
+		}
 	}
 }
