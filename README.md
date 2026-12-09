@@ -677,8 +677,8 @@ features they do not support (vertical writing modes, `contain`,
 `aspect-ratio` on non-replaced boxes, `text-wrap: balance` in browsers'
 way...), and print reftests expect pages created by overflowing
 absolutely positioned boxes, which neither engine does. WeasyPrint does
-not finish 54 tests in 20 seconds (most of them fragmented flex and grid
-containers), and WeasyPrint-Go runs out of memory on 4 multi-column
+not finish 54 tests in 20 seconds (fragmented grid and flex containers,
+floats and `box-decoration-break: clone` among them), and WeasyPrint-Go runs out of memory on 4 multi-column
 tests (spanners and out-of-flow boxes in fragmented columns).
 
 ## License
