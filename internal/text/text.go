@@ -413,6 +413,12 @@ func FaceMetrics(f *fonts.Font, size float64) Metrics {
 	}
 }
 
+// isVisibleControl reports whether a rune is a control character other
+// than a tab or line break, which is shown (CSS Text 3 §4.1.3).
+func isVisibleControl(r rune) bool {
+	return (r < 0x20 || r >= 0x7f && r < 0xa0) && r != '\t' && r != '\n' && r != '\r' && r != 0x0c && r != 0x85
+}
+
 func isDefaultIgnorable(r rune) bool {
 	switch {
 	case r == 0x00ad, r == 0x034f, r == 0x061c, r == 0x115f, r == 0x1160,
@@ -465,7 +471,11 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 	runeFace := make([]*fonts.Face, len(runes))
 	for i, r := range runes {
 		var face *fonts.Face
-		if isDefaultIgnorable(r) || r == '\n' || r == '\r' || r == '\t' {
+		if isVisibleControl(r) {
+			// Like Pango, other control characters are shown as missing
+			// glyphs of the first font, even when a font maps them.
+			face = firstLoaded(faces)
+		} else if isDefaultIgnorable(r) || r == '\n' || r == '\r' || r == '\t' {
 			if i > 0 {
 				face = runeFace[i-1]
 			} else {
