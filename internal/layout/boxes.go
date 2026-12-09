@@ -157,6 +157,8 @@ type Box struct {
 	IsOutsideMarker bool
 	// Column of a multi-column container.
 	IsColumn bool
+	// Child of a flex or grid container: its margins never collapse.
+	IsFlexItem bool
 	// Line boxes: resume position, for orphans/widows handling.
 	lineResume Skip
 	// Index of the box in its parent before layout.

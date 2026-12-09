@@ -256,6 +256,13 @@ linear/radial/repeating gradients (with color hints and transparency),
   collapsed borders, captions, `border-spacing`, repeated
   `thead`/`tfoot` on every page.
 * Flexbox (direction, wrap, grow/shrink/basis, alignment, gaps, order).
+  The margins of flex items never collapse. Items of a column container
+  with an auto width are as wide as their content unless they are
+  stretched. A column container taller than the page is paginated as a
+  block when its height is auto; with a definite height, it keeps its
+  flex layout (alignment, absolutely positioned children) and is cut
+  into pages between items, an item that does not fit moving to the next
+  page with the content after it.
 * Grid (template rows/columns with `fr`, `minmax()`, `repeat()`,
   `auto-fill`, named areas, line placement and spans, auto-placement,
   gaps, alignment, `place-self`; `subgrid` is accepted and laid out as
@@ -506,6 +513,10 @@ reproduced:
   from rows moved to the next page, short flex items moved to the last
   page of a fragmented flex line, footnotes called from absolutely
   positioned boxes being lost.
+* A `column-reverse` flex container with a definite height taller than
+  the page and three items never finishes rendering; with
+  `flex-direction: column`, absolutely positioned children of such a
+  container are lost.
 * Outside list markers are placed at the top of the item instead of on
   the baseline of its first line, and flex items are painted in reverse
   order in some cases.

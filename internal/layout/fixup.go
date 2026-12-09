@@ -538,5 +538,8 @@ func (b *Builder) fixupFlex(box *Box) {
 		out = append(out, c)
 	}
 	flush()
+	for _, c := range out {
+		c.IsFlexItem = !c.IsAbsolutelyPositioned()
+	}
 	box.Children = out
 }

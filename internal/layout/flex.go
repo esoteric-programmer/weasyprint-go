@@ -48,6 +48,9 @@ func isColumn(s *css.Style) bool {
 func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, cbi cbInfo, pageIsEmpty bool, abs, fixed *absList) blockResult {
 	column0 := isColumn(box.Style)
 	if column0 && skip != nil && !math.IsInf(c.PageBottom, 1) {
+		if definiteHeight(box, cbi) {
+			return c.flexColumnPaged(box, bottomSpace, skip, cb, cbi, pageIsEmpty, abs, fixed)
+		}
 		return c.flexAsBlock(box, bottomSpace, skip, cbi, pageIsEmpty, abs, fixed)
 	}
 	if box.EstablishesBFC() {
@@ -160,7 +163,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		}
 		if math.IsNaN(basis) {
 			if column {
-				w := c.flexItemCrossWidth(b, box.W)
+				w := c.flexItemCrossWidth(b, box)
 				lb := c.layoutFlexItem(b, w, math.NaN(), itemCB)
 				basis = lb.H
 			} else {
@@ -224,7 +227,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	for _, line := range lines {
 		for _, it := range line {
 			if column {
-				w := c.flexItemCrossWidth(it.box, box.W)
+				w := c.flexItemCrossWidth(it.box, box)
 				it.laid = c.layoutFlexItem(it.box, w, it.target, itemCB)
 				it.cross = it.laid.MarginWidth()
 			} else {
@@ -456,10 +459,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		pos := start
 		for _, it := range order {
 			b := it.laid
-			align := b.Style.Kw(css.PAlignSelf)
-			if align == "auto" || align == "normal" {
-				align = box.Style.Kw(css.PAlignItems)
-			}
+			align := flexAlign(b, box)
 			var itemCross, outerCross float64
 			if column {
 				outerCross = b.MarginWidth()
@@ -538,13 +538,136 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	np := nextPage{Break: "any", set: true}
 	_, np.Page = pageValues(nb)
 	// Column flex containers taller than the page are paginated as a
-	// block flow.
+	// block flow, unless their height is definite: then the flex layout
+	// is kept and cut into pages.
 	if column && !math.IsInf(c.PageBottom, 1) && !box.IsInline && !math.IsInf(bottomSpace, -1) &&
 		c.overflowsPage(bottomSpace, nb.BorderBoxY()+nb.BorderHeight()) {
 		c.removePlaceholders([]*Box{nb}, abs, fixed)
+		if !math.IsNaN(specH) {
+			return c.flexColumnPaged(box, bottomSpace, nil, cb, cbi, pageIsEmpty, abs, fixed)
+		}
 		return c.flexAsBlock(box, bottomSpace, nil, cbi, pageIsEmpty, abs, fixed)
 	}
 	return blockResult{box: nb, next: np, resume: resume}
+}
+
+// definiteHeight reports whether a box has a definite height.
+func definiteHeight(box *Box, cbi cbInfo) bool {
+	b := box.Copy()
+	resolvePercentages(b, cbi.W)
+	return !math.IsNaN(specifiedHeight(b, cbi))
+}
+
+// flexColumnPaged paginates a column flex container with a definite
+// height taller than the page. The container is laid out whole, so that
+// the alignment of the items and its absolutely positioned children are
+// kept, then cut into pages: each fragment fills its page, and the items
+// that do not fit move to the next fragment (an item is not broken)
+// with the content after them, so the container grows by the space left
+// at the page bottoms, like in WeasyPrint.
+//
+// skip is {first item of the fragment, by position: {offset of the
+// fragment in the content of the whole container, in thousandths of px:
+// nil}}.
+func (c *Context) flexColumnPaged(box *Box, bottomSpace float64, skip Skip, cb *Box, cbi cbInfo, pageIsEmpty bool, abs, fixed *absList) blockResult {
+	start, consumed := 0, 0.0
+	if skip != nil {
+		var rest Skip
+		start, rest = skipFirst(skip)
+		k, _ := skipFirst(rest)
+		consumed = float64(k) / 1000
+	}
+	saved := c.saveBottom()
+	c.PageBottom = math.Inf(1)
+	full := c.flexLayout(box, math.Inf(-1), nil, cb, cbi, pageIsEmpty, abs, fixed).box
+	c.restoreBottom(saved)
+	if full == nil {
+		return blockResult{}
+	}
+	top := full.ContentY()
+	var items, others []*Box
+	for _, ch := range full.Children {
+		if ch.IsAbsPlaceholder || ch.IsAbsolutelyPositioned() {
+			others = append(others, ch)
+		} else {
+			items = append(items, ch)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Y < items[j].Y })
+
+	nb := full
+	if skip != nil {
+		nb.NoStartDecor = true
+		nb.Translate(0, -(nb.MT + nb.BT + nb.PT))
+		nb.Y += nb.MT + nb.BT + nb.PT
+		nb.MT, nb.BT, nb.PT = 0, 0, 0
+	}
+	fragTop := nb.ContentY()
+	limit := c.PageBottom - bottomSpace
+	next := len(items)
+	for i := start; i < len(items); i++ {
+		bottom := fragTop + items[i].Y + items[i].MarginHeight() - top - consumed
+		if bottom <= limit+1e-6 {
+			continue
+		}
+		atTop := items[i].Y-top <= consumed+1e-6
+		switch {
+		case !atTop || i > start:
+			next = i
+		case skip == nil && !pageIsEmpty:
+			c.removePlaceholders([]*Box{full}, abs, fixed)
+			return blockResult{}
+		default:
+			next = i + 1 // an item taller than the page overflows it
+		}
+		break
+	}
+	remaining := full.H - consumed
+	last := next == len(items) && fragTop+remaining+nb.PB+nb.BB <= limit+1e-6
+	h := remaining
+	nextOffset := consumed
+	if !last {
+		h = math.Max(0, limit-fragTop)
+		nextOffset = consumed + h
+		if next < len(items) {
+			nextOffset = items[next].Y - top
+		}
+		if next == start && nextOffset <= consumed+1e-6 {
+			// No progress (no room on the page): end here.
+			h, last = remaining, true
+		}
+	}
+	var children, dropped []*Box
+	for _, ch := range full.Children {
+		keep := false
+		if ch.IsAbsPlaceholder || ch.IsAbsolutelyPositioned() {
+			o := ch.Y - top
+			keep = (o >= consumed || skip == nil) && (last || o < nextOffset)
+		} else {
+			idx := sort.Search(len(items), func(i int) bool { return items[i].Y >= ch.Y })
+			for idx < len(items) && items[idx] != ch {
+				idx++
+			}
+			keep = idx >= start && idx < next
+		}
+		if !keep {
+			dropped = append(dropped, ch)
+			continue
+		}
+		ch.Translate(0, fragTop-top-consumed)
+		children = append(children, ch)
+	}
+	c.removePlaceholders(dropped, abs, fixed)
+	nb.Children = children
+	nb.H = h
+	res := blockResult{box: nb, next: nextPage{Break: "any", set: true}}
+	_, res.next.Page = pageValues(nb)
+	if !last {
+		nb.NoEndDecor = true
+		nb.MB, nb.PB, nb.BB = 0, 0, 0
+		res.resume = Skip{next: Skip{int(math.Round(nextOffset * 1000)): nil}}
+	}
+	return res
 }
 
 // flexAsBlock lays out a flex container as a block container, used to
@@ -606,11 +729,27 @@ func (c *Context) layoutFlexItemPaged(orig *Box, w float64, cbi cbInfo, skip Ski
 	return res.box, res.resume
 }
 
-func (c *Context) flexItemCrossWidth(b *Box, containerW float64) float64 {
-	if w := specifiedWidth(b, containerW); !math.IsNaN(w) {
+// flexItemCrossWidth returns the content width of an item of a column
+// flex container: its width, the available width when it is stretched,
+// or else its fit-content width.
+func (c *Context) flexItemCrossWidth(b *Box, container *Box) float64 {
+	if w := specifiedWidth(b, container.W); !math.IsNaN(w) {
 		return w
 	}
-	return math.Max(0, containerW-b.ML-b.MR-b.PL-b.PR-b.BL-b.BR)
+	avail := math.Max(0, container.W-b.ML-b.MR-b.PL-b.PR-b.BL-b.BR)
+	if a := flexAlign(b, container); a == "normal" || a == "stretch" {
+		return avail
+	}
+	return c.shrinkToFit(b, avail)
+}
+
+// flexAlign returns the used align-self of a flex item.
+func flexAlign(b, container *Box) string {
+	align := b.Style.Kw(css.PAlignSelf)
+	if align == "auto" || align == "normal" {
+		align = container.Style.Kw(css.PAlignItems)
+	}
+	return align
 }
 
 func resolveFlexible(line []*flexItem, avail float64) {
