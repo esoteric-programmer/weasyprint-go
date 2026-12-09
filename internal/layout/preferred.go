@@ -186,7 +186,7 @@ func (c *Context) inlineWidth(line *Box, minimum bool) float64 {
 			runes := item.shaped.Runes
 			for j := 0; j < len(runes); j++ {
 				b := item.breaks[j]
-				if b == text.BreakMandatory || (minimum && (b == text.BreakAllowed || b == text.BreakHyphen) && (j > 0 || i > 0)) {
+				if b == text.BreakMandatory || (minimum && (b == text.BreakAllowed || b == text.BreakHyphen || b == text.BreakEmergency) && (j > 0 || i > 0)) {
 					finish()
 				}
 				r := runes[j]

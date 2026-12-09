@@ -128,3 +128,63 @@ func TestHyphenationRuleLayers(t *testing.T) {
 		}
 	}
 }
+
+// lineTexts returns the text of each line of the paragraphs, with the
+// hyphens added at breaks.
+func lineTexts(d *Document) [][]string {
+	var out [][]string
+	for _, p := range d.pages {
+		p.Box.Descendants(func(b *layout.Box) {
+			if b.Kind != layout.KBlock || len(b.Children) == 0 || b.Children[0].Kind != layout.KLine {
+				return
+			}
+			var lines []string
+			for _, l := range b.Children {
+				var s strings.Builder
+				l.Descendants(func(t *layout.Box) {
+					if t.Kind == layout.KText {
+						s.WriteString(t.AllText() + t.Hyphen)
+					}
+				})
+				lines = append(lines, strings.TrimSpace(s.String()))
+			}
+			out = append(out, lines)
+		})
+	}
+	return out
+}
+
+// With word-break: break-all (and overflow-wrap: anywhere), lines break
+// between letters only when no space or hyphenation point fits, like in
+// WeasyPrint, with greedy and pretty wrapping.
+func TestBreakAllPrefersGoodBreaks(t *testing.T) {
+	txt := "The international representatives discussed extraordinary circumstances regarding incomprehensibilities and the reorganization."
+	long := "a " + strings.Repeat("x", 40) + " yy zz"
+	for _, style := range []string{"word-break:break-all", "overflow-wrap:anywhere"} {
+		for _, wrap := range []string{"auto", "pretty"} {
+			src := `<html lang=en><style>p{width:150px;font:12px 'DejaVu Sans';text-align:justify;hyphens:auto;` +
+				style + `;text-wrap-style:` + wrap + `}</style><p>` + txt + `</p><p>` + long + `</p>`
+			doc, _ := render(t, src, nil)
+			paras := lineTexts(doc)
+			if len(paras) != 2 {
+				t.Fatalf("%d paragraphs", len(paras))
+			}
+			words := map[string]bool{}
+			for _, w := range strings.Fields(strings.TrimSuffix(txt, ".")) {
+				words[w] = true
+			}
+			for _, l := range paras[0][:len(paras[0])-1] {
+				f := strings.Fields(l)
+				lastWord := f[len(f)-1]
+				if !strings.HasSuffix(lastWord, "‐") && !words[lastWord] {
+					t.Errorf("%s %s: line %q ends inside a word without a hyphen", style, wrap, l)
+				}
+			}
+			// The long word is broken between letters, but only it.
+			ls := paras[1]
+			if len(ls) < 3 || ls[0] != "a" || !strings.HasSuffix(ls[len(ls)-1], "yy zz") {
+				t.Errorf("%s %s: long word lines %q", style, wrap, ls)
+			}
+		}
+	}
+}

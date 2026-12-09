@@ -10,6 +10,11 @@ const (
 	BreakAllowed
 	BreakMandatory
 	BreakHyphen // after a soft hyphen: a hyphen is shown if broken here
+	// BreakEmergency is a break inside a word allowed by word-break:
+	// break-all or overflow-wrap: anywhere. It is only used when no other
+	// break opportunity fits in the line, but it counts for the
+	// min-content width.
+	BreakEmergency
 )
 
 type lbClass uint8
@@ -96,9 +101,9 @@ func classify(r rune) lbClass {
 
 // BreakOptions controls line breaking.
 type BreakOptions struct {
-	BreakAll bool // word-break: break-all
+	BreakAll bool // word-break: break-all (emergency breaks between letters)
 	KeepAll  bool // word-break: keep-all
-	Anywhere bool // line-break: anywhere / overflow-wrap: anywhere
+	Anywhere bool // overflow-wrap: anywhere (emergency breaks anywhere)
 }
 
 // Breaks computes break opportunities. The result has len(runes)+1
@@ -195,7 +200,7 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		case before == clID || after == clID:
 			b = BreakAllowed
 		case opt.BreakAll && (before == clAL || before == clNU) && (after == clAL || after == clNU):
-			b = BreakAllowed
+			b = BreakEmergency
 		default:
 			b = BreakNone
 		}
@@ -204,7 +209,7 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		// (overflow-wrap still breaks there when nothing else fits).
 		if b == BreakNone && opt.Anywhere && before != clSP && after != clSP && after != clCM &&
 			after != clCL && after != clEX && after != clIS && after != clNS && before != clOP {
-			b = BreakAllowed
+			b = BreakEmergency
 		}
 		out[i] = b
 	}

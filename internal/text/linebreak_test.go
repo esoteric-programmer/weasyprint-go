@@ -10,7 +10,17 @@ func TestAnywherePunctuation(t *testing.T) {
 			t.Errorf("break allowed at %d", i)
 		}
 	}
-	if b[4] != BreakAllowed {
-		t.Error("no break inside the word")
+	if b[4] != BreakEmergency {
+		t.Error("no emergency break inside the word")
+	}
+}
+
+func TestBreakAllIsEmergency(t *testing.T) {
+	b := Breaks([]rune("ab cd"), BreakOptions{BreakAll: true})
+	if b[1] != BreakEmergency || b[4] != BreakEmergency {
+		t.Errorf("letters: %v", b)
+	}
+	if b[3] != BreakAllowed {
+		t.Errorf("space: %v", b)
 	}
 }

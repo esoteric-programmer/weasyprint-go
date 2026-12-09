@@ -504,7 +504,7 @@ func (c *Context) addAutoHyphens(it *flatItem) {
 		soft := (i > 0 && runes[i-1] == 0xad) || (j < len(runes) && runes[j] == 0xad)
 		if !soft && j-i >= limits[0] {
 			for _, p := range dict.Positions(string(runes[i:j]), limits[1], limits[2]) {
-				if p <= 0 || p >= j-i || it.breaks[i+p] != text.BreakNone {
+				if b := it.breaks[i+p]; p <= 0 || p >= j-i || b != text.BreakNone && b != text.BreakEmergency {
 					continue
 				}
 				if it.autoHyph == nil {
@@ -647,6 +647,13 @@ func (it *lineIterator) breakLine(start linePos, x, maxX, y float64, placed map[
 					// disables wrapping like in Pango.)
 					if last != nil {
 						return last.pos, false, waiting, false
+					}
+					// Emergency breaks (word-break: break-all,
+					// overflow-wrap: anywhere) when no other break fits.
+					for j := i; j > p.r && j > 0; j-- {
+						if item.breaks[j] == text.BreakEmergency {
+							return linePos{p.item, j}, false, waiting, false
+						}
 					}
 					if breakWord {
 						// Avoid starting the next line with closing
