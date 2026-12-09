@@ -9,6 +9,12 @@ import (
 // replacedWidthHeight sets the used width and height of a replaced box.
 // box.W / box.H hold the specified values (NaN for auto).
 func (c *Context) replacedWidthHeight(box *Box, cbi cbInfo) {
+	c.replacedWidthHeightIn(box, cbi, cbi.W)
+}
+
+// replacedWidthHeightIn is replacedWidthHeight where an image with an
+// intrinsic ratio but no intrinsic size fills the width avail.
+func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 	iw, ih, hasSize := box.Image.IntrinsicSize()
 	if res, ok := box.Style.Get(css.PImageResolution).(css.Number); ok && res > 0 && box.Image.SVG == nil {
 		iw, ih = iw/float64(res), ih/float64(res)
@@ -18,16 +24,25 @@ func (c *Context) replacedWidthHeight(box *Box, cbi cbInfo) {
 	wAuto, hAuto := math.IsNaN(w), math.IsNaN(h)
 	switch {
 	case wAuto && hAuto:
-		if hasSize && iw > 0 {
+		switch {
+		case hasSize && iw > 0:
 			w, h = iw, ih
-		} else if ratio > 0 {
-			w = math.Min(cbi.W, 300)
-			h = w / ratio
-		} else {
-			w, h = 300, 150
-		}
-		if !hasSize && ratio > 0 && iw > 0 {
+		case iw > 0 && ratio > 0:
 			w, h = iw, iw/ratio
+		case ih > 0 && ratio > 0:
+			w, h = ih*ratio, ih
+		case ratio > 0:
+			// An intrinsic ratio without an intrinsic size (an SVG image
+			// with only a viewBox): the width of a block in normal flow
+			// (CSS 2.1 §10.3.2), auto margins being 0.
+			w = math.Max(0, avail-nanTo0(box.ML)-nanTo0(box.MR)-box.PL-box.PR-box.BL-box.BR)
+			h = w / ratio
+		case iw > 0:
+			w, h = iw, 150
+		case ih > 0:
+			w, h = 300, ih
+		default:
+			w, h = 300, 150
 		}
 	case wAuto:
 		if ratio > 0 {
@@ -65,11 +80,13 @@ func (c *Context) replacedWidthHeight(box *Box, cbi cbInfo) {
 }
 
 func constrainRatio(w, h, minW, maxW, minH, maxH float64) (float64, float64) {
-	if math.IsInf(maxW, 1) {
-		maxW = math.Max(w, minW)
+	// CSS 2.1 §10.4: no maximum is infinite, and a zero size is replaced
+	// by a tiny one to keep the ratio (like WeasyPrint).
+	if w == 0 {
+		w = 1e-6
 	}
-	if math.IsInf(maxH, 1) {
-		maxH = math.Max(h, minH)
+	if h == 0 {
+		h = 1e-6
 	}
 	maxW = math.Max(minW, maxW)
 	maxH = math.Max(minH, maxH)

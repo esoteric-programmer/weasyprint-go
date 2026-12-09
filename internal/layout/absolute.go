@@ -33,7 +33,16 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 	cbi := cbInfo{W: cbW, H: cbH, Style: cb.Style}
 	isReplaced := box.Kind == KReplaced
 	if isReplaced {
-		c.replacedWidthHeight(box, cbi)
+		// Without an intrinsic size, the image fills the room between
+		// its offsets.
+		avail := cbW
+		if lok {
+			avail -= left
+		}
+		if rok {
+			avail -= right
+		}
+		c.replacedWidthHeightIn(box, cbi, avail)
 	}
 	pbW := box.PL + box.PR + box.BL + box.BR
 	pbH := box.PT + box.PB + box.BT + box.BB

@@ -303,6 +303,11 @@ supports), `use`/`symbol`, nested `svg`, clip paths, transforms, `<style>`,
 `text-anchor`), with
 `object-fit`/`object-position`, `image-resolution` and
 `image-orientation` (EXIF orientation of JPEG, PNG and WebP images).
+An SVG image with a `viewBox` but no `width` or `height` has an
+intrinsic ratio but no intrinsic size: with an auto width and height it
+is as wide as a block in normal flow (the containing block's width minus
+its margins, borders and padding) and its height follows the ratio; an
+absolutely positioned one fills the room between its offsets.
 The rarer formats read by Pillow are decoded too: JPEG 2000 (JP2 and
 codestreams), ICO, CUR, DIB, ICNS, TGA, PBM/PGM/PPM/PFM, PCX, DCX, SGI,
 Sun raster, QOI, XBM, XPM, PSD (composite image), DDS (BC1–BC7,
@@ -562,6 +567,8 @@ reproduced:
 * `mask-border` also masks the content drawn after the element (the mask
   is never removed); SVG masks are not applied to groups, and elements
   with a `maskContentUnits="objectBoundingBox"` mask disappear.
+* An absolutely positioned SVG image with only a `viewBox` and a `left`
+  offset gets an arbitrary tiny size.
 * SVG patterns ignore `x`/`y` and are aligned on the bounding box even in
   `userSpaceOnUse`; strokes painted with patterns are drawn as thin dashed
   lines; marker angles are averaged without wrapping (wrong for turns

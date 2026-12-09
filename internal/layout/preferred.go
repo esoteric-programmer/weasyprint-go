@@ -36,7 +36,7 @@ func (c *Context) contentWidth(box *Box, outer, minimum bool) float64 {
 		}
 		return mx
 	case KReplaced:
-		w := c.replacedIntrinsicWidth(box)
+		w := c.replacedIntrinsicWidth(box, minimum)
 		return adjustWidth(box, outer, w)
 	case KLine:
 		return c.inlineWidth(box, minimum)
@@ -231,20 +231,32 @@ func (c *Context) inlineWidth(line *Box, minimum bool) float64 {
 
 // replacedIntrinsicWidth returns the used width of a replaced box for
 // preferred width computation.
-func (c *Context) replacedIntrinsicWidth(box *Box) float64 {
+// replacedIntrinsicWidth returns the min-content or max-content width of
+// a replaced box: like the default sizing of images with a 300×150
+// default object size (0×0 for the min-content width).
+func (c *Context) replacedIntrinsicWidth(box *Box, minimum bool) float64 {
 	if l, ok := box.Style.Get(css.PWidth).(css.Length); ok && !l.IsPercent() {
 		return l.V - boxSizingWidthStyle(box.Style)
 	}
 	w, h, _ := box.Image.IntrinsicSize()
+	r := box.Image.Ratio()
 	if l, ok := box.Style.Get(css.PHeight).(css.Length); ok && !l.IsPercent() {
-		if r := box.Image.Ratio(); r > 0 {
+		if r > 0 {
 			return (l.V - boxSizingHeightStyle(box.Style)) * r
 		}
 	}
-	if w == 0 && h == 0 {
-		return 300
+	switch {
+	case w > 0:
+		return w
+	case h > 0 && r > 0:
+		return h * r
+	case minimum:
+		return 0
+	case r > 0:
+		// Contained in the default object size.
+		return math.Min(300, 150*r)
 	}
-	return w
+	return 300
 }
 
 func boxSizingWidthStyle(s *css.Style) float64 {
