@@ -1,6 +1,7 @@
 package weasyprint
 
 import (
+	"bytes"
 	"math"
 	"testing"
 	"time"
@@ -267,5 +268,15 @@ func TestMulticolSpannerResumeProgresses(t *testing.T) {
 		case <-time.After(20 * time.Second):
 			t.Fatal("layout does not finish")
 		}
+	}
+}
+
+// Boxes without width or height paint no background (some viewers draw
+// empty rectangles as hairlines).
+func TestEmptyBackgroundNotPainted(t *testing.T) {
+	_, pdf := render(t, `<div style="width:0;height:50px;background:red"></div>
+<div style="width:50px;height:0;background:red linear-gradient(red, red)"></div>`, &Options{Uncompressed: true})
+	if bytes.Contains(pdf, []byte("1 0 0 rg")) || bytes.Contains(pdf, []byte("/Shading")) {
+		t.Error("empty background painted")
 	}
 }

@@ -192,9 +192,9 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 		}
 		return boxRect(b, which), radiiFor(b, which)
 	}
-	// Color, under the bottom layer.
-	if !color.IsTransparent() {
-		rc, radii := clipOf(n - 1)
+	// Color, under the bottom layer. An empty painting area paints
+	// nothing (some viewers draw empty rectangles as hairlines).
+	if rc, radii := clipOf(n - 1); !color.IsTransparent() && rc.w > 0 && rc.h > 0 {
 		cv.c.Save()
 		cv.setFill(color)
 		pathRounded(cv.c, rc, radii)
@@ -207,6 +207,9 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 			continue
 		}
 		clip, radii := clipOf(i)
+		if clip.w <= 0 || clip.h <= 0 {
+			continue
+		}
 		origin := boxRect(b, layerValue(origins, i))
 		if area != nil && page != nil {
 			// Canvas background: positioned against the root box.

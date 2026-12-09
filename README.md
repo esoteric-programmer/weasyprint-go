@@ -655,7 +655,8 @@ go run ./tools/wptrun -wpt ../wpt -engine weasyprint -results weasyprint.txt
 
 `tools/wptrun/expectations` holds the results of both engines (the WPT
 revision is in their first line); after fixing a bug, refresh
-`weasyprint-go.txt` with `-results` (keeping the first two columns).
+`weasyprint-go.txt` with `-expect ... -update` (which only changes the
+tests run).
 
 Results with WPT 53fe64f3 (December 2026), WeasyPrint 70.0, tests
 needing JavaScript excluded (757):

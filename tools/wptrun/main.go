@@ -707,6 +707,7 @@ func main() {
 	timeout := flag.Duration("timeout", 60*time.Second, "timeout of a rendering")
 	resultsFile := flag.String("results", "", "write the results to this file")
 	expectFile := flag.String("expect", "", "expectations (a results file): report the tests whose status changed")
+	update := flag.Bool("update", false, "write the statuses of the tests run into the -expect file")
 	saveDir := flag.String("save-failures", "", "write images of failing tests (test, reference, differences) to this directory")
 	limit := flag.Int("limit", 0, "run only the first N tests (for trying)")
 	memMB := flag.Int("mem", 2048, "memory limit of a rendering process in MB (0: none)")
@@ -853,7 +854,12 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		if changed := diffExpectations(exp, results); changed > 0 {
+		changed := diffExpectations(exp, results)
+		if *update {
+			if err := updateExpectations(*expectFile, results); err != nil {
+				fatal(err)
+			}
+		} else if changed > 0 {
 			os.Exit(1)
 		}
 	}
@@ -1049,6 +1055,36 @@ func diffExpectations(exp map[string]result, results []result) int {
 	}
 	fmt.Printf("%d fixed, %d regressed\n", len(fixed), len(broken))
 	return changed
+}
+
+// updateExpectations replaces the statuses of the tests run in an
+// expectations file, keeping its header and the other tests.
+func updateExpectations(name string, results []result) error {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	status := map[string]string{}
+	for _, r := range results {
+		status[r.path] = r.status
+	}
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if p, _, ok := strings.Cut(line, "\t"); ok && !strings.HasPrefix(line, "#") {
+			if st, ok := status[p]; ok {
+				line = p + "\t" + st
+				seen[p] = true
+			}
+		}
+		b.WriteString(line + "\n")
+	}
+	for _, r := range results {
+		if !seen[r.path] {
+			b.WriteString(r.path + "\t" + r.status + "\n")
+		}
+	}
+	return os.WriteFile(name, []byte(b.String()), 0o644)
 }
 
 func fatal(err error) {
