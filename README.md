@@ -627,6 +627,60 @@ WEASYPRINT_GO_DEBUG=1 weasyprint doc.html out.pdf   # dump the laid-out box tree
 WEASYPRINT_GO_CPUPROFILE=cpu.prof weasyprint doc.html out.pdf
 ```
 
+### web-platform-tests
+
+`tools/wptrun` runs the CSS reftests of
+[web-platform-tests](https://github.com/web-platform-tests/wpt), the test
+suite shared by browser vendors: a test passes when it renders to the same
+pixels as its reference page (within the tolerance of its
+`<meta name=fuzzy>`). The pages are served by a local HTTP server,
+rendered with the command line, rasterized with `pdftoppm` (Poppler) at 96
+dpi without anti-aliasing, and compared. Ordinary reftests are compared in
+an 800×600 viewport (the first page of an 800×600px page without margins,
+screen media); print reftests (`*-print.html`) on 5in×3in pages with
+0.5in margins, all pages. Tests needing JavaScript, server substitutions
+or manual checks are skipped, and XHTML tests are converted to HTML (both
+engines parse them as HTML, which breaks their CDATA sections). Install
+the Ahem font of WPT (`fonts/Ahem.ttf`) as a system font first.
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/web-platform-tests/wpt.git ../wpt
+git -C ../wpt sparse-checkout set css/css-page css/css-break css/CSS2 css/css-flexbox \
+    css/css-text css/css-sizing css/css-images css/css-multicol css/support css/reference fonts images
+go run ./tools/wptrun -wpt ../wpt -results results.txt \
+    -expect tools/wptrun/expectations/weasyprint-go.txt   # report fixed and regressed tests
+go run ./tools/wptrun -wpt ../wpt -dirs css/css-flexbox -save-failures /tmp/failures
+go run ./tools/wptrun -wpt ../wpt -engine weasyprint -results weasyprint.txt
+```
+
+`tools/wptrun/expectations` holds the results of both engines (the WPT
+revision is in their first line); after fixing a bug, refresh
+`weasyprint-go.txt` with `-results` (keeping the first two columns).
+
+Results with WPT 53fe64f3 (December 2026), WeasyPrint 70.0, tests
+needing JavaScript excluded (757):
+
+| Directory | Tests | WeasyPrint-Go | WeasyPrint | Only Go passes | Only WeasyPrint passes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `css/CSS2` | 5933 | 2651 (45%) | 2853 (48%) | 165 | 367 |
+| `css/css-break` | 1191 | 160 (13%) | 162 (14%) | 48 | 50 |
+| `css/css-flexbox` | 958 | 474 (49%) | 513 (54%) | 60 | 99 |
+| `css/css-images` | 425 | 195 (46%) | 88 (21%) | 117 | 10 |
+| `css/css-multicol` | 404 | 86 (21%) | 93 (23%) | 13 | 20 |
+| `css/css-page` | 223 | 84 (38%) | 110 (49%) | 12 | 38 |
+| `css/css-sizing` | 572 | 95 (17%) | 98 (17%) | 14 | 17 |
+| `css/css-text` | 1452 | 492 (34%) | 630 (43%) | 88 | 226 |
+| total | 11158 | 4237 (38%) | 4547 (41%) | 517 | 827 |
+
+Browsers pass most of these tests; many failures of both engines are
+features they do not support (vertical writing modes, `contain`,
+`aspect-ratio` on non-replaced boxes, `text-wrap: balance` in browsers'
+way...), and print reftests expect pages created by overflowing
+absolutely positioned boxes, which neither engine does. WeasyPrint does
+not finish 54 tests in 20 seconds (most of them fragmented flex and grid
+containers), and WeasyPrint-Go runs out of memory on 4 multi-column
+tests (spanners and out-of-flow boxes in fragmented columns).
+
 ## License
 
 BSD 3-Clause, like WeasyPrint. The user agent and presentational hints
