@@ -11,6 +11,7 @@ package otl
 import (
 	"errors"
 	"sort"
+	"sync/atomic"
 )
 
 var errBounds = errors.New("otl: table out of bounds")
@@ -125,7 +126,10 @@ type layoutTable struct {
 	featList   int
 	lookupList int
 	featVars   int // FeatureVariations offset (0 if none)
-	lookups    []*lookup
+	// lookups are parsed when first used. Tables belong to plans, which
+	// are shared by goroutines: the entries are atomic (two goroutines
+	// may parse a lookup at the same time; they get equal results).
+	lookups []atomic.Pointer[lookup]
 }
 
 func newLayoutTable(d data, gpos bool) *layoutTable {
@@ -142,7 +146,7 @@ func newLayoutTable(d data, gpos bool) *layoutTable {
 		}
 	}
 	n := int(d.u16(t.lookupList))
-	t.lookups = make([]*lookup, n)
+	t.lookups = make([]atomic.Pointer[lookup], n)
 	return t
 }
 
@@ -253,7 +257,7 @@ func (t *layoutTable) lookup(i int) *lookup {
 	if i < 0 || i >= len(t.lookups) {
 		return nil
 	}
-	if l := t.lookups[i]; l != nil {
+	if l := t.lookups[i].Load(); l != nil {
 		return l
 	}
 	d := t.d
@@ -281,7 +285,7 @@ func (t *layoutTable) lookup(i int) *lookup {
 	if l.typ == ext {
 		l.typ = 0
 	}
-	t.lookups[i] = l
+	t.lookups[i].Store(l)
 	return l
 }
 

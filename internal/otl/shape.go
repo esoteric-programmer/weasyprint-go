@@ -103,9 +103,9 @@ func NewPlan(f *fonts.Font, o Options) *Plan {
 	if p, ok := plans.Load(k); ok {
 		return p.(*Plan)
 	}
-	p := buildPlan(f, o)
-	plans.Store(k, p)
-	return p
+	// Goroutines building the same plan at once keep the first one.
+	p, _ := plans.LoadOrStore(k, buildPlan(f, o))
+	return p.(*Plan)
 }
 
 type planFeature struct {
