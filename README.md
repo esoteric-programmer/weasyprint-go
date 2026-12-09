@@ -414,9 +414,9 @@ With `word-break: break-all` or `overflow-wrap: anywhere`, a line is
 broken between two letters only when no space or hyphenation point fits
 in it, with greedy and pretty wrapping alike, like WeasyPrint does;
 these breaks still count for min-content widths. CSS Text leaves the
-priority of break opportunities to the user agent, but notes that
-break-all "explicitly requests no such prioritization" of spaces and
-that hyphenation is not applied with it: here, as in WeasyPrint, words
+priority of break opportunities to the user agent, but says that
+prioritizing word separators "is not expected" with break-all, and that
+hyphenation is not applied with it: here, as in WeasyPrint, words
 are still hyphenated with `hyphens: auto`. For `overflow-wrap:
 anywhere` this is what the specification requires (earlier versions of
 WeasyPrint-Go broke such text anywhere).
