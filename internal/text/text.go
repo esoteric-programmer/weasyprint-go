@@ -487,8 +487,15 @@ func (s *Shaper) Shape(text string, spec Spec) *Shaped {
 			// shaper draws missing ones with its space glyph).
 			face = runeFace[i-1]
 		} else {
+			space := unicode.Is(unicode.Zs, r) && r != 0x3000 // not the ideographic space
 			for _, f := range sf.get(runScript[i]) {
 				if f.HasRune(r) && (f.Info == nil || f.Info.Covers(r)) && f.Loaded() {
+					face = f
+					break
+				}
+				// Like Pango, a font with a space draws the spaces it
+				// lacks (with its space glyph).
+				if space && f.HasRune(' ') && f.Loaded() {
 					face = f
 					break
 				}

@@ -1,6 +1,7 @@
 package weasyprint
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -172,4 +173,28 @@ func tableOf(e *html.Node) *html.Node {
 		}
 	}
 	return nil
+}
+
+// svgSizeLength matches the CSS lengths and percentages that the width and
+// height attributes of an svg element can give.
+var svgSizeLength = regexp.MustCompile(`(?i)^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(px|em|ex|ch|rem|in|cm|mm|q|pt|pc|vw|vh|vmin|vmax|%)\s*$|^\s*[+-]?0+\s*$`)
+
+// svgSizeHints maps the width and height attributes of svg elements to CSS
+// (SVG 2 presentation attributes, like WeasyPrint): the svg is then sized
+// by CSS. Unitless numbers are not CSS lengths and keep giving the
+// intrinsic size.
+func svgSizeHints(e *html.Node) []css.Decl {
+	if e.Tag != "svg" {
+		return nil
+	}
+	var b strings.Builder
+	for _, name := range []string{"width", "height"} {
+		if v, ok := e.Attr(name); ok && svgSizeLength.MatchString(v) {
+			b.WriteString(name + ":" + strings.TrimSpace(v) + ";")
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	return css.DeclsFromString(b.String(), "")
 }

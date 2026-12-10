@@ -15,6 +15,10 @@ type Style struct {
 	// Declared lists the properties set by the cascade, for ::first-line
 	// and ::first-letter styles.
 	Declared []PropID
+	// InlineOrigin is true when the display was inline-level before
+	// being blockified (floats, absolutely positioned boxes...): it sets
+	// the static position of absolutely positioned boxes in lines.
+	InlineOrigin bool
 }
 
 // LinkValue is the computed value of the link property.

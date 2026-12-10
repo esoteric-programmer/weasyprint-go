@@ -363,3 +363,218 @@ func TestBreakBetweenNowrapElements(t *testing.T) {
 		t.Errorf("lines %v, want two lines in each block", lines)
 	}
 }
+
+// Column groups contain only their columns; columns and column groups
+// cover the grid columns they span and the rows, without the outer border
+// spacing, like row groups and rows.
+func TestTableColumnGeometry(t *testing.T) {
+	doc, pdf := render(t, `<style>@page{margin:0} body{margin:0} td{padding:0;width:20px;height:10px}</style>
+<table style="border-spacing:4px 2px"><colgroup id=g><col id=c1><col id=c2 span=2 style="background:#00f"></colgroup>
+<tbody id=b><tr id=r><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td></tr></tbody></table>`, &Options{Uncompressed: true})
+	b := boxesByID(doc)
+	get := func(id string) *layout.Box {
+		if len(b[id]) == 0 {
+			t.Fatalf("%s not found", id)
+		}
+		return b[id][0].box
+	}
+	if n := len(get("g").Children); n != 2 {
+		t.Errorf("column group has %d children, want 2", n)
+	}
+	want := map[string][4]float64{
+		"g":  {4, 2, 68, 22},
+		"c1": {4, 2, 20, 22},
+		"c2": {28, 2, 44, 22},
+		"b":  {4, 2, 68, 22},
+		"r":  {4, 2, 68, 10},
+	}
+	for id, w := range want {
+		box := get(id)
+		if got := [4]float64{box.X, box.Y, box.W, box.H}; got != w {
+			t.Errorf("%s: %v, want %v", id, got, w)
+		}
+	}
+	if !bytes.Contains(pdf, []byte("0 0 1 rg")) {
+		t.Error("column background not painted")
+	}
+}
+
+// Absolutely positioned boxes in lines: inline-level ones keep their
+// position in the line, block-level ones go below the line, at its start.
+func TestStaticPositionInLine(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;font:20px/30px monospace}</style>
+<div>aa<span id=i style="position:absolute">x</span><div id=bl style="position:absolute">y</div>bb</div>`, nil)
+	b := boxesByID(doc)
+	i, bl := b["i"][0].box, b["bl"][0].box
+	if i.Y != 0 || i.X <= 0 {
+		t.Errorf("inline-level box at %v,%v; want in the line", i.X, i.Y)
+	}
+	if bl.Y != 30 || bl.X != 0 {
+		t.Errorf("block-level box at %v,%v; want 0,30", bl.X, bl.Y)
+	}
+	// Nothing before it in the line: the top of the line.
+	doc, _ = render(t, `<style>@page{margin:0} body{margin:0;font:20px/30px monospace}</style>
+<div style="height:50px"></div><div><span><div id=bl style="position:absolute">y</div>aa</span></div>`, nil)
+	if bl := boxesByID(doc)["bl"][0].box; bl.Y != 50 {
+		t.Errorf("first block-level box at %v, want 50", bl.Y)
+	}
+}
+
+// White space after the last misparented table part stays outside the
+// anonymous table.
+func TestAnonymousTableTrailingSpace(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;font:20px/1 monospace}</style>
+<div><span id=s><span style="display:table-cell">a</span> <span style="display:table-cell">b</span> <span id=c>c</span></span></div>`, nil)
+	b := boxesByID(doc)
+	var table *layout.Box
+	doc.pages[0].Box.Descendants(func(bx *layout.Box) {
+		if bx.Kind == layout.KTableWrapper {
+			table = bx
+		}
+	})
+	if table == nil {
+		t.Fatal("no table")
+	}
+	c := b["c"][0].box
+	if end := table.X + table.MarginWidth(); c.X-end < 10 || c.X-end > 14 {
+		t.Errorf("text after the table at %v, want a space after %v", c.X, end)
+	}
+}
+
+// In fixed table layout, cells in columns narrower than their padding
+// have the column width.
+func TestFixedLayoutNarrowColumnPadding(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} td{padding:50px 25px}</style>
+<table style="border-spacing:0;table-layout:fixed;width:100px"><tr><td id=a></td><td style="width:50%"></td><td id=b></td></tr></table>`, nil)
+	b := boxesByID(doc)
+	for _, id := range []string{"a", "b"} {
+		if w := b[id][0].box.BorderWidth(); w != 0 {
+			t.Errorf("%s: border width %v, want 0", id, w)
+		}
+	}
+}
+
+// White space around table parts is dropped even when preserved.
+func TestPreservedWhitespaceInTable(t *testing.T) {
+	doc, _ := render(t, "<div style=\"display:table;white-space:pre\">\n  <div style=\"display:table-row\">\n    <div style=\"display:table-cell\">a</div>\t <div style=\"display:table-cell\">b</div>\n  </div>\n</div>", nil)
+	var rows, cells int
+	doc.pages[0].Box.Descendants(func(bx *layout.Box) {
+		switch bx.Kind {
+		case layout.KRow:
+			rows++
+		case layout.KCell:
+			cells++
+		}
+	})
+	if rows != 1 || cells != 2 {
+		t.Errorf("%d rows and %d cells, want 1 and 2", rows, cells)
+	}
+}
+
+// Multi-column layout: forced column breaks, floats contained in columns,
+// positioned containers as containing blocks, and rows that fit in a
+// column after a break.
+func TestMulticolBreaksFloatsAndPositioning(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:400px 400px} body{margin:0} .mc{columns:3;column-gap:0;width:300px}</style>
+<div class=mc style="height:50px;column-fill:auto"><div id=a style="break-after:column;height:10px"></div><div id=b style="height:10px"></div></div>
+<div class=mc id=f><div style="float:left;width:10px;height:40px"></div></div>
+<div class=mc style="position:relative"><span id=p style="position:absolute;left:5px;top:7px">x</span>y</div>
+<p style="margin:0;height:20px"></p>
+<div style="columns:2;column-fill:auto;gap:0;width:100px;height:100px"><div style="display:table"><div style="height:60px"></div><div style="height:80px"></div></div></div>`, nil)
+	if len(doc.pages) != 1 {
+		t.Fatalf("%d pages, want 1", len(doc.pages))
+	}
+	b := boxesByID(doc)
+	if a, bb := b["a"][0].box, b["b"][0].box; bb.X != a.X+100 || bb.Y != a.Y {
+		t.Errorf("box after column break at %v,%v; want %v,%v", bb.X, bb.Y, a.X+100, a.Y)
+	}
+	if h := b["f"][0].box.H; h != 40 {
+		t.Errorf("multicol with float has height %v, want 40", h)
+	}
+	mc := b["f"][0].box
+	if p := b["p"][0].box; p.X != 5 || p.Y != mc.Y+mc.H+7 {
+		t.Errorf("absolute box at %v,%v; want 5,%v", p.X, p.Y, mc.Y+mc.H+7)
+	}
+}
+
+// The width and height attributes of svg elements are CSS properties when
+// they are CSS lengths or percentages.
+func TestSVGSizeAttributesAsCSS(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div style="height:200px"><svg id=a height="50%" width="3em" style="display:block;font-size:10px"></svg><svg id=b width="40" height="20" style="display:block"></svg></div>`, nil)
+	b := boxesByID(doc)
+	if a := b["a"][0].box; a.W != 30 || a.H != 100 {
+		t.Errorf("svg a: %vx%v, want 30x100", a.W, a.H)
+	}
+	if bb := b["b"][0].box; bb.W != 40 || bb.H != 20 {
+		t.Errorf("svg b: %vx%v, want 40x20", bb.W, bb.H)
+	}
+}
+
+// A box whose top margin collapses with its first child's starts at the
+// child's border edge, also through children with a zero height; and a
+// percentage height of an indefinite containing block lets bottom margins
+// collapse.
+func TestMarginCollapseThroughChildren(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} div{width:50px}</style>
+<div style="border-top:1px solid"><div id=p><div style="margin:40px 0;height:0"></div><div style="margin-top:30px;height:20px"></div></div></div>
+<div style="border-top:1px solid"><div id=q style="height:100%"><div style="height:10px;margin-bottom:30px"></div></div></div>
+<div style="border-top:1px solid"><div id=r style="height:0;margin:20px 0"></div><div id=s style="position:absolute;margin-top:20px"></div></div>`, nil)
+	b := boxesByID(doc)
+	if p := b["p"][0].box; p.BorderBoxY() != 41 || p.H != 20 {
+		t.Errorf("p at %v with height %v, want 41 and 20", p.BorderBoxY(), p.H)
+	}
+	if q := b["q"][0].box; q.H != 10 {
+		t.Errorf("q height %v, want 10 (margin collapsing through)", q.H)
+	}
+	r, s := b["r"][0].box, b["s"][0].box
+	if s.Y != r.BorderBoxY()-r.MT+20 {
+		t.Errorf("absolute box after a collapsed-through box at %v, want %v", s.Y, r.BorderBoxY()-r.MT+20)
+	}
+}
+
+// Images in data URLs with invalid percent escapes are decoded leniently,
+// and the max-height of a replaced flex item limits its content width.
+func TestDataURLPercentAndReplacedMaxHeight(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div style="display:flex"><img id=a src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='200'%3E%3Crect width='100%' height='100%' fill='green'/%3E%3C/svg%3E" style="max-height:100px;flex:0 0 auto"></div>`, nil)
+	b := boxesByID(doc)
+	if len(b["a"]) == 0 {
+		t.Fatal("image not loaded")
+	}
+	if a := b["a"][0].box; a.W != 100 || a.H != 100 {
+		t.Errorf("image %vx%v, want 100x100", a.W, a.H)
+	}
+}
+
+// Default ignorable characters missing from the font are not drawn, even
+// when the shaper merges them into the cluster of the preceding character.
+func TestIgnorableJoinerNotDrawn(t *testing.T) {
+	_, pdf := render(t, `<p>A&#x200D;&#x180E;B</p>`, &Options{Uncompressed: true})
+	for _, line := range bytes.Split(pdf, []byte("\n")) {
+		if bytes.HasSuffix(line, []byte("TJ")) && bytes.Contains(line, []byte("<0000>")) {
+			t.Errorf("missing glyph drawn for a joiner: %s", line)
+		}
+	}
+}
+
+// Positioned descendants of floats are painted in the enclosing stacking
+// context: a z-index above a later positioned sibling wins.
+func TestPositionedInFloatStacking(t *testing.T) {
+	_, pdf := render(t, `<style>div div{width:20px;height:20px}</style><div>
+<div style="float:left"><div style="position:relative;z-index:10;background:#00f"></div></div>
+<div style="position:relative;background:#f00"></div></div>`, &Options{Uncompressed: true})
+	blue, red := bytes.LastIndex(pdf, []byte("0 0 1 rg")), bytes.LastIndex(pdf, []byte("1 0 0 rg"))
+	if blue < 0 || red < 0 || blue < red {
+		t.Errorf("z-index 10 box painted before the positioned sibling (%d, %d)", blue, red)
+	}
+}
+
+// A line too wide for the space beside floats goes below them.
+func TestLineBelowFloats(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;width:400px} span{display:inline-block;vertical-align:top;width:200px;height:50px}</style>
+<div style="float:left;width:150px;height:75px"></div><div style="float:right;width:300px;height:75px"></div><span></span> <span id=s></span>`, nil)
+	if s := boxesByID(doc)["s"][0].box; s.Y != 150 || s.X != 0 {
+		t.Errorf("second inline block at %v,%v; want 0,150", s.X, s.Y)
+	}
+}

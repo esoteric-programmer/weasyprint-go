@@ -429,12 +429,32 @@ func (it *lineIterator) nextLine() (*Box, Skip, bool) {
 		if st := it.src.Style; st.Kw(css.POverflow) != "visible" && st.Kw(css.PTextOverflow) == "ellipsis" {
 			line.EllipsisRight = x0 + avail
 		}
+		// A line wider than the space beside floats goes down, below the
+		// first float ending under its top (CSS 2.1 9.5).
+		// (Not for lines that cannot wrap, which browsers keep beside the
+		// floats.)
+		ws := it.src.Style.WhiteSpace()
+		if ws != "pre" && ws != "nowrap" && line.W-hangingWidth(line)-trailingSpaceWidth(line) > avail+1e-6 && retries < 8 {
+			next := math.Inf(1)
+			for _, f := range it.c.excluded {
+				if b := f.Y + f.MarginHeight(); b > y+1e-6 && f.Y < y+math.Max(line.H, strutH)-1e-6 {
+					next = math.Min(next, b)
+				}
+			}
+			if !math.IsInf(next, 1) {
+				retries++
+				it.unbuildLine(line)
+				y = next
+				continue
+			}
+		}
 		// Lines taller than the strut may collide with floats lower down.
 		if len(it.c.excluded) > 0 && line.H > strutH+1e-6 {
 			probe.H = line.H
 			x1, y1, avail1 := it.c.avoidCollisions(probe, it.cbi, it.cb, false)
 			if (x1 != x0 || y1 != y0 || avail1 != avail) && retries < 4 {
 				retries++
+				it.unbuildLine(line)
 				strutH = line.H
 				y = y1
 				continue
@@ -463,6 +483,26 @@ func (it *lineIterator) nextLine() (*Box, Skip, bool) {
 		return line, nil, true
 	}
 	return line, Skip{encodePos(end): nil}, true
+}
+
+// unbuildLine forgets the absolutely positioned boxes of a line built
+// again (the floats it contains stay placed).
+func (it *lineIterator) unbuildLine(line *Box) {
+	var boxes []*Box
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		for _, ch := range b.Children {
+			switch {
+			case ch.IsFloated():
+			case ch.Kind == KInline:
+				walk(ch)
+			default:
+				boxes = append(boxes, ch)
+			}
+		}
+	}
+	walk(line)
+	it.c.removePlaceholders(boxes, it.abs, it.fixed)
 }
 
 // skipSpacesAt skips collapsible spaces at a line start.
@@ -953,6 +993,37 @@ func (it *lineIterator) buildLine(start, end linePos, x0, textIndent, avail, y f
 			translateInFlow(ch, offset, 0)
 		}
 	}
+	// Static positions of absolutely positioned boxes in the line: the top
+	// of the line for inline-level ones; block-level ones go to the start
+	// of the next line, or of this one when no content precedes them (the
+	// line before them would be empty, CSS 2.1 9.4.2).
+	content := false
+	var walk func(b *Box)
+	walk = func(b *Box) {
+		for _, d := range b.Children {
+			switch {
+			case d.IsAbsPlaceholder:
+				if d.Style.InlineOrigin {
+					d.Y = line.Y
+				} else {
+					d.X, d.StaticX = x0, x0
+					d.Y = line.Y
+					if content {
+						d.Y += line.H
+					}
+				}
+			case d.Kind == KInline:
+				walk(d)
+			case d.Kind == KText:
+				if d.Text != "" {
+					content = true
+				}
+			case d.IsInNormalFlow():
+				content = true
+			}
+		}
+	}
+	walk(line)
 	line.W = width
 	return line
 }
@@ -1229,6 +1300,31 @@ func countSpaces(b *Box) int {
 }
 
 // hangingWidth returns the width of the hanging spaces of a line.
+// trailingSpaceWidth returns the width of the spaces ending the last text
+// of a line (preserved spaces that do not hang).
+func trailingSpaceWidth(b *Box) float64 {
+	var last *Box
+	b.Descendants(func(d *Box) {
+		if d.Kind == KText && d.Shaped != nil && d.End > d.Start {
+			last = d
+		} else if d.Kind != KInline && d.Kind != KLine && d.Kind != KText && d.IsInNormalFlow() {
+			last = nil
+		}
+	})
+	if last == nil || last.Hanging {
+		return 0
+	}
+	sh := last.Shaped
+	k := last.End
+	for k > last.Start && (sh.Runes[k-1] == ' ' || sh.Runes[k-1] == 0x3000 || sh.Runes[k-1] == '\t') {
+		k--
+	}
+	if k == last.End || last.End >= len(sh.Pos) {
+		return 0
+	}
+	return math.Abs(sh.Pos[last.End] - sh.Pos[k])
+}
+
 func hangingWidth(b *Box) float64 {
 	w := 0.0
 	b.Descendants(func(d *Box) {

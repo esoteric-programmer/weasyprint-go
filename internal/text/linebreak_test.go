@@ -62,3 +62,21 @@ func TestFallbackSpaces(t *testing.T) {
 		t.Errorf("em space %v, en space %v", a, b)
 	}
 }
+
+// No breaks before combining marks or after zero width joiners, between
+// the two regional indicators of a flag or before emoji modifiers.
+func TestBreaksJoinersAndEmoji(t *testing.T) {
+	for _, s := range []string{"字\u0301", "じ\u200d字\u200d😂", "🇫🇷", "👍🏽"} {
+		r := []rune(s)
+		b := Breaks(r, BreakOptions{})
+		for i := 1; i < len(r); i++ {
+			if b[i] != BreakNone {
+				t.Errorf("%q: break before rune %d", s, i)
+			}
+		}
+	}
+	r := []rune("🇫🇷🇩🇪")
+	if b := Breaks(r, BreakOptions{}); b[2] != BreakAllowed {
+		t.Errorf("no break between two flags: %v", b)
+	}
+}

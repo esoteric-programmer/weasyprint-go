@@ -102,7 +102,9 @@ type Box struct {
 	Collapse         *collapsedBorders
 	RowHeights       []float64
 	CellEmpty        bool
-	CellBroken       bool // cell fragmented at a page break
+	CellBroken       bool      // cell fragmented at a page break
+	CollapsedThrough bool      // block whose top and bottom margins collapse through it
+	topChain         []float64 // margins collapsing with the top margin
 	// Hanging marks the preserved spaces of pre-wrap text at the end of
 	// a line: drawn, but not measured for alignment and justification.
 	Hanging bool
@@ -303,6 +305,9 @@ func (b *Box) IsTablePart() bool {
 func (b *Box) EstablishesBFC() bool {
 	if b.Style == nil {
 		return false
+	}
+	if b.IsColumn {
+		return true
 	}
 	switch b.Kind {
 	case KInlineBlock, KCell, KCaption, KFlex, KTableWrapper, KTable, KPage, KMargin, KGrid:

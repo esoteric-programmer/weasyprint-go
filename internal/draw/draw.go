@@ -811,7 +811,12 @@ func (cv *canvas) paintLayers(root *layout.Box, isPage bool) {
 		cv.backgroundAndBorder(root)
 	}
 	var neg, zero, pos []*layout.Box
-	cv.collectUnits(root, true, &neg, &zero, &pos)
+	// Floats and atomic inlines are painted as units, but their positioned
+	// descendants belong to the enclosing stacking context (CSS 2.1
+	// Appendix E), which collects them.
+	if isPage || isPositioned(root) || createsStackingContext(root) {
+		cv.collectUnits(root, true, &neg, &zero, &pos)
+	}
 	sort.SliceStable(neg, func(i, j int) bool { return zIndex(neg[i]) < zIndex(neg[j]) })
 	sort.SliceStable(pos, func(i, j int) bool { return zIndex(pos[i]) < zIndex(pos[j]) })
 	for _, b := range neg {
@@ -844,9 +849,6 @@ func (cv *canvas) collectUnits(b *layout.Box, isRoot bool, neg, zero, pos *[]*la
 			default:
 				*zero = append(*zero, b)
 			}
-			return
-		}
-		if b.IsFloated() || b.IsAtomicInline() {
 			return
 		}
 	}
@@ -897,12 +899,16 @@ func (cv *canvas) paintBlocks(b *layout.Box, isRoot bool) {
 	}
 	if b.Kind == layout.KTable && b.Collapse != nil {
 		cv.withClip(b, isRoot, func() {
+			cv.paintColumnBackgrounds(b)
 			for _, ch := range b.Children {
 				cv.paintBlocks(ch, false)
 			}
 		})
 		cv.artifact(func() { cv.drawCollapsedBorders(b) })
 		return
+	}
+	if b.Kind == layout.KTable {
+		cv.withClip(b, isRoot, func() { cv.paintColumnBackgrounds(b) })
 	}
 	cv.withClip(b, isRoot, func() {
 		for _, ch := range b.Children {
@@ -1002,7 +1008,8 @@ func (cv *canvas) paintOutlines(b *layout.Box, isRoot bool) {
 	if !isRoot && isUnit(b) {
 		return
 	}
-	if b.Style != nil && b.Kind != layout.KText && b.Kind != layout.KLine {
+	// Columns and column groups have no outlines.
+	if b.Style != nil && b.Kind != layout.KText && b.Kind != layout.KLine && b.Kind != layout.KCol && b.Kind != layout.KColGroup {
 		cv.artifact(func() { cv.drawOutline(b) })
 	}
 	for _, ch := range b.Children {
@@ -1020,8 +1027,20 @@ func (cv *canvas) backgroundAndBorder(b *layout.Box) {
 	if b.Kind == layout.KCell && b.Collapse == nil && b.CellEmpty && b.Style.Kw(css.PEmptyCells) == "hide" {
 		return
 	}
-	if b.Kind == layout.KRow || b.Kind == layout.KRowGroup || b.Kind == layout.KColGroup {
-		cv.artifact(func() { cv.drawBackground(b) })
+	if b.Kind == layout.KColGroup || b.Kind == layout.KCol {
+		// Painted with the table (see paintColumnBackgrounds).
+		return
+	}
+	if b.Kind == layout.KRow || b.Kind == layout.KRowGroup {
+		var cells []*layout.Box
+		rows := b.Children
+		if b.Kind == layout.KRow {
+			rows = []*layout.Box{b}
+		}
+		for _, r := range rows {
+			cells = append(cells, r.Children...)
+		}
+		cv.artifact(func() { cv.drawTablePartBackground(b, cells) })
 		return
 	}
 	cv.artifact(func() {
@@ -1047,6 +1066,89 @@ func (cv *canvas) backgroundAndBorder(b *layout.Box) {
 	if b.Link != nil {
 		cv.addLink(b)
 	}
+}
+
+// paintColumnBackgrounds paints the backgrounds of the column groups and
+// columns of table t, under the cells originating in them (after the table
+// background, before the row groups).
+func (cv *canvas) paintColumnBackgrounds(t *layout.Box) {
+	var cells []*layout.Box
+	for _, g := range t.Children {
+		if g.Kind != layout.KRowGroup {
+			continue
+		}
+		for _, r := range g.Children {
+			cells = append(cells, r.Children...)
+		}
+	}
+	in := func(gx, span int) []*layout.Box {
+		var out []*layout.Box
+		for _, c := range cells {
+			if c.GridX >= gx && c.GridX < gx+span {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	visible := func(b *layout.Box) bool {
+		return b.Style != nil && b.Style.Kw(css.PVisibility) == "visible"
+	}
+	for _, g := range t.Children {
+		if g.Kind != layout.KColGroup {
+			continue
+		}
+		if visible(g) {
+			cv.artifact(func() { cv.drawTablePartBackground(g, in(g.GridX, g.Span)) })
+		}
+		for _, col := range g.Children {
+			// Anonymous columns share the style of their group.
+			if col.Anonymous || !visible(col) {
+				continue
+			}
+			cv.artifact(func() { cv.drawTablePartBackground(col, in(col.GridX, max(col.Span, 1))) })
+		}
+	}
+}
+
+// drawTablePartBackground paints the background of a row group, row,
+// column group or column: it is positioned in the part's box and only
+// painted under the given cells.
+func (cv *canvas) drawTablePartBackground(b *layout.Box, cells []*layout.Box) {
+	// Nothing is painted behind hidden empty cells.
+	kept := cells[:0:0]
+	for _, c := range cells {
+		if !(c.Collapse == nil && c.CellEmpty && c.Style.Kw(css.PEmptyCells) == "hide") {
+			kept = append(kept, c)
+		}
+	}
+	cells = kept
+	var area rect
+	first := true
+	for _, c := range cells {
+		r := borderRect(c)
+		if r.w <= 0 || r.h <= 0 {
+			continue
+		}
+		if first {
+			area, first = r, false
+			continue
+		}
+		x0, y0 := math.Min(area.x, r.x), math.Min(area.y, r.y)
+		x1, y1 := math.Max(area.x+area.w, r.x+r.w), math.Max(area.y+area.h, r.y+r.h)
+		area = rect{x0, y0, x1 - x0, y1 - y0}
+	}
+	if first {
+		return
+	}
+	cv.c.Save()
+	for _, c := range cells {
+		if r := borderRect(c); r.w > 0 && r.h > 0 {
+			pathRounded(cv.c, r, outerRadii(c))
+		}
+	}
+	cv.c.Clip()
+	cv.drawBackgroundStyle(b.Style, b, &area, nil)
+	cv.c.Restore()
 }
 
 func (cv *canvas) addLink(b *layout.Box) {

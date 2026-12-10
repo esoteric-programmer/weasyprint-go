@@ -245,18 +245,31 @@ func (c *Context) replacedIntrinsicWidth(box *Box, minimum bool) float64 {
 			return (l.V - boxSizingHeightStyle(box.Style)) * r
 		}
 	}
+	var out float64
 	switch {
 	case w > 0:
-		return w
+		out = w
 	case h > 0 && r > 0:
-		return h * r
+		out = h * r
 	case minimum:
 		return 0
 	case r > 0:
 		// Contained in the default object size.
-		return math.Min(300, 150*r)
+		out = math.Min(300, 150*r)
+	default:
+		return 300
 	}
-	return 300
+	// The min and max heights are transferred through the ratio (the
+	// auto width of CSS 2.1 10.4).
+	if r > 0 {
+		if l, ok := box.Style.Get(css.PMaxHeight).(css.Length); ok && !l.IsPercent() {
+			out = math.Min(out, math.Max(0, l.V-boxSizingHeightStyle(box.Style))*r)
+		}
+		if l, ok := box.Style.Get(css.PMinHeight).(css.Length); ok && !l.IsPercent() {
+			out = math.Max(out, math.Max(0, l.V-boxSizingHeightStyle(box.Style))*r)
+		}
+	}
+	return out
 }
 
 func boxSizingWidthStyle(s *css.Style) float64 {

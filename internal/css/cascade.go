@@ -1223,6 +1223,7 @@ func (ctx *computeCtx) finish(c *cascaded) {
 		}
 	}
 	if display != "none" && display != "contents" && (pos == "absolute" || pos == "fixed" || s.IsFloat() || s.IsRoot || running || flexItem) {
+		s.InlineOrigin = strings.HasPrefix(display, "inline") || display == "run-in"
 		switch display {
 		case "inline", "inline-block", "run-in", "table-row-group", "table-column",
 			"table-column-group", "table-header-group", "table-footer-group",

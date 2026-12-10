@@ -665,15 +665,15 @@ needing JavaScript excluded (757):
 
 | Directory | Tests | WeasyPrint-Go | WeasyPrint | Only Go passes | Only WeasyPrint passes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `css/CSS2` | 5933 | 4452 (75%) | 4472 (75%) | 198 | 218 |
-| `css/css-break` | 1191 | 167 (14%) | 171 (14%) | 48 | 52 |
-| `css/css-flexbox` | 958 | 561 (59%) | 588 (61%) | 67 | 94 |
+| `css/CSS2` | 5933 | 4550 (77%) | 4472 (75%) | 211 | 133 |
+| `css/css-break` | 1191 | 221 (19%) | 171 (14%) | 81 | 31 |
+| `css/css-flexbox` | 958 | 572 (60%) | 588 (61%) | 68 | 84 |
 | `css/css-images` | 425 | 218 (51%) | 107 (25%) | 123 | 12 |
-| `css/css-multicol` | 404 | 110 (27%) | 119 (29%) | 18 | 27 |
-| `css/css-page` | 223 | 94 (42%) | 114 (51%) | 15 | 35 |
-| `css/css-sizing` | 572 | 139 (24%) | 138 (24%) | 16 | 15 |
-| `css/css-text` | 1452 | 777 (54%) | 717 (49%) | 153 | 93 |
-| total | 11158 | 6518 (58%) | 6426 (58%) | 638 | 546 |
+| `css/css-multicol` | 404 | 126 (31%) | 119 (29%) | 21 | 14 |
+| `css/css-page` | 223 | 96 (43%) | 114 (51%) | 15 | 33 |
+| `css/css-sizing` | 572 | 142 (25%) | 138 (24%) | 17 | 13 |
+| `css/css-text` | 1452 | 799 (55%) | 717 (49%) | 161 | 79 |
+| total | 11158 | 6724 (60%) | 6426 (58%) | 697 | 399 |
 
 Browsers pass most of these tests; many failures of both engines are
 features they do not support (vertical writing modes, `contain`,

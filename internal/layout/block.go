@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"sort"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/css"
 )
@@ -215,7 +216,9 @@ func topMarginCollapses(b *Box) bool {
 }
 
 func bottomMarginCollapses(b *Box) bool {
-	return b.BB == 0 && b.PB == 0 && b.Style.IsAuto(css.PHeight) && !b.EstablishesBFC() && !b.flexItem()
+	// A percentage height of an indefinite containing block behaves as
+	// auto (b.H is still NaN).
+	return b.BB == 0 && b.PB == 0 && (b.Style.IsAuto(css.PHeight) || (math.IsNaN(b.H) && isPercentStyle(b.Style, css.PHeight))) && !b.EstablishesBFC() && !b.flexItem()
 }
 
 func (b *Box) flexItem() bool { return b.IsFlexItem }
@@ -251,13 +254,17 @@ func breakValues(box *Box, side string) []string {
 			id = css.PBreakAfter
 		}
 		values = append(values, box.Style.Kw(id))
-		if len(box.Children) == 0 {
+		children := box.Children
+		if box.Kind == KFlex {
+			children = flexBlockOrder(box)
+		}
+		if len(children) == 0 {
 			break
 		}
 		if side == "after" {
-			box = box.Children[len(box.Children)-1]
+			box = children[len(children)-1]
 		} else {
-			box = box.Children[0]
+			box = children[0]
 		}
 	}
 	if side == "after" {
@@ -266,6 +273,22 @@ func breakValues(box *Box, side string) []string {
 		}
 	}
 	return values
+}
+
+// flexBlockOrder returns the items of a flex container in the order in
+// which they start in the block direction (for break propagation): the
+// order-modified document order, reversed by column-reverse.
+func flexBlockOrder(b *Box) []*Box {
+	items := append([]*Box{}, b.Children...)
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].Style.Num(css.POrder) < items[j].Style.Num(css.POrder)
+	})
+	if b.Style.Kw(css.PFlexDirection) == "column-reverse" {
+		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+			items[i], items[j] = items[j], items[i]
+		}
+	}
+	return items
 }
 
 func blockLevelPageBreak(before, after *Box) string {
@@ -298,6 +321,16 @@ func forcePageBreak(v string) bool {
 }
 
 func avoidPageBreak(v string) bool { return v == "avoid" || v == "avoid-page" }
+
+// forceBreak and avoidBreak are forcePageBreak and avoidPageBreak, with
+// column breaks inside multi-column content (like WeasyPrint).
+func (c *Context) forceBreak(v string) bool {
+	return forcePageBreak(v) || (v == "column" && c.fn.inColumn > 0)
+}
+
+func (c *Context) avoidBreak(v string) bool {
+	return avoidPageBreak(v) || (v == "avoid-column" && c.fn.inColumn > 0)
+}
 
 // pageValues returns the start and end page names of a box.
 func pageValues(b *Box) (string, string) {
@@ -360,7 +393,7 @@ func (c *Context) findEarlierPageBreak(children []*Box, abs, fixed *absList) ([]
 			continue
 		}
 		if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder {
-			if prevInFlow != nil && !avoidPageBreak(blockLevelPageBreak(ch, prevInFlow)) {
+			if prevInFlow != nil && !c.avoidBreak(blockLevelPageBreak(ch, prevInFlow)) {
 				idx := i + 1
 				nc := children[:idx]
 				c.removePlaceholders(children[idx:], abs, fixed)
@@ -368,7 +401,7 @@ func (c *Context) findEarlierPageBreak(children []*Box, abs, fixed *absList) ([]
 			}
 			prevInFlow = ch
 		}
-		if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder && !avoidPageBreak(ch.Style.Kw(css.PBreakInside)) {
+		if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder && !c.avoidBreak(ch.Style.Kw(css.PBreakInside)) {
 			if ch.Kind == KBlock || ch.Kind == KTable || ch.Kind == KRowGroup || ch.Kind == KTableWrapper {
 				if ngc, rs, ok := c.findEarlierPageBreak(ch.Children, abs, fixed); ok {
 					nch := ch.CopyWith(ngc)
@@ -446,9 +479,9 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 			if last := findLastClassABreakPoint(newChildren); last != nil {
 				pb := blockLevelPageBreak(last, child)
 				name, changed := blockLevelPageName(last, child)
-				if changed || forcePageBreak(pb) {
+				if changed || c.forceBreak(pb) {
 					np = nextPage{Break: pb, Page: name, set: changed}
-					if !forcePageBreak(pb) {
+					if !c.forceBreak(pb) {
 						np.Break = "any"
 					}
 					resume = Skip{index: nil}
@@ -517,15 +550,51 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 	if box.Style.Kw(css.PContinue) == "discard" {
 		resume = nil
 	}
-	if fragmented && avoidPageBreak(box.Style.Kw(css.PBreakInside)) && !pageIsEmpty {
+	if fragmented && c.avoidBreak(box.Style.Kw(css.PBreakInside)) && !pageIsEmpty {
 		c.removePlaceholders(append(append([]*Box{}, newChildren...), box.Children[startIdx:]...), abs, fixed)
 		if box.EstablishesBFC() {
 			c.finishBFC(nil)
 		}
 		return blockResult{next: nextPage{Break: "any"}}
 	}
+	// The margins adjoining the top margin of this box: its own and its
+	// parent's, and those of its first children (and of the children
+	// collapsing through before them) when they collapse with it.
+	chain := thisBoxAdjoining
+	contentFound := false
+	if topMarginCollapses(box) && !selfCB.Root {
+		for _, ch := range newChildren {
+			if ch.IsFloated() {
+				// Floats are already placed at the top of this box.
+				break
+			}
+			if !ch.IsInNormalFlow() || ch.IsAbsPlaceholder {
+				continue
+			}
+			if ch.Kind == KLine || ch.Clearance != 0 {
+				break
+			}
+			if ch.topChain != nil {
+				chain = append(append([]float64{}, chain...), ch.topChain...)
+			} else {
+				chain = append(append([]float64{}, chain...), ch.MT)
+			}
+			if !ch.CollapsedThrough {
+				contentFound = true
+				break
+			}
+			chain = append(chain, ch.MB)
+		}
+	}
+	box.topChain = chain
 	if topMarginCollapses(box) {
-		box.Y += collapseMargins(thisBoxAdjoining) - box.MT
+		// A box collapsing through keeps the position given by its own
+		// margins: the margins of its children go on to its next sibling.
+		if contentFound {
+			box.Y += collapseMargins(chain) - box.MT
+		} else {
+			box.Y += collapseMargins(thisBoxAdjoining) - box.MT
+		}
 	}
 	last := findLastInFlowChild(newChildren)
 	collapsingThrough := false
@@ -542,12 +611,15 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 	} else if !math.IsNaN(box.H) {
 		adjoining = nil
 	}
-	if !bottomMarginCollapses(box) {
+	// The margins of a box collapsing through (a zero height, even
+	// specified) go on to the next sibling.
+	if !bottomMarginCollapses(box) && !(collapsingThrough && box.Clearance == 0) {
 		posY += collapseMargins(adjoining)
 		adjoining = nil
 	}
 
 	nb := box.CopyWith(newChildren)
+	nb.CollapsedThrough = collapsingThrough
 	if !isStart {
 		nb.NoStartDecor = true
 	}
@@ -901,7 +973,7 @@ func (c *Context) inFlowLayout(box *Box, cbi cbInfo, index int, child *Box, newC
 		if last := findLastClassABreakPoint(newChildren); last != nil {
 			pb = blockLevelPageBreak(last, child)
 		}
-		if avoidPageBreak(pb) {
+		if c.avoidBreak(pb) {
 			if nchildren, rs, ok := c.findEarlierPageBreak(newChildren, abs, fixed); ok {
 				r.children = nchildren
 				r.resume = rs

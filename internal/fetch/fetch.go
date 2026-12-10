@@ -188,7 +188,7 @@ func fetchData(raw string) (*Result, error) {
 	mt, params, _ := mime.ParseMediaType(meta)
 	var data []byte
 	if isBase64 {
-		p, _ := url.PathUnescape(payload)
+		p := percentDecode(payload)
 		p = strings.Map(func(r rune) rune {
 			if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
 				return -1
@@ -204,13 +204,42 @@ func fetchData(raw string) (*Result, error) {
 			}
 		}
 	} else {
-		p, err := url.PathUnescape(payload)
-		if err != nil {
-			p = payload
-		}
-		data = []byte(p)
+		data = []byte(percentDecode(payload))
 	}
 	return &Result{Data: data, MimeType: mt, Encoding: params["charset"], RedirectURL: raw}, nil
+}
+
+// percentDecode decodes the %XX escapes of s, keeping invalid ones as
+// they are (like the URL standard's percent-decoding).
+func percentDecode(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	unhex := func(c byte) (byte, bool) {
+		switch {
+		case c >= '0' && c <= '9':
+			return c - '0', true
+		case c >= 'a' && c <= 'f':
+			return c - 'a' + 10, true
+		case c >= 'A' && c <= 'F':
+			return c - 'A' + 10, true
+		}
+		return 0, false
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := unhex(s[i+1])
+			lo, ok2 := unhex(s[i+2])
+			if ok1 && ok2 {
+				out = append(out, hi<<4|lo)
+				i += 2
+				continue
+			}
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
 }
 
 // Resolve resolves a possibly relative URL against a base URL.

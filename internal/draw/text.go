@@ -59,7 +59,7 @@ func (cv *canvas) drawGlyphs(runes []rune, glyphs []text.Glyph, advances []float
 	}
 	var colored []colorGlyph
 	for i, g := range glyphs {
-		if g.Face == nil || (g.ID == 0 && isIgnorable(runes[g.Start])) {
+		if g.Face == nil || (g.ID == 0 && clusterIgnorable(runes, g)) {
 			if advances != nil {
 				x += advances[i]
 			} else {
@@ -330,8 +330,39 @@ func (cv *canvas) drawLeader(b *layout.Box) {
 	}
 }
 
+// clusterIgnorable reports whether the missing glyph g is for a default
+// ignorable character: its own when it starts the cluster, or one merged
+// into the cluster of the preceding character (a joiner), which is hidden.
+func clusterIgnorable(runes []rune, g text.Glyph) bool {
+	if isIgnorable(runes[g.Start]) {
+		return true
+	}
+	if g.Char != 0 {
+		return isIgnorable(g.Char)
+	}
+	if g.Advance != 0 {
+		return false
+	}
+	for i := g.Start + 1; i < g.End && i < len(runes); i++ {
+		if isIgnorable(runes[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isIgnorable reports whether r is a line break or a default ignorable
+// character (not drawn when the font has no glyph for it).
 func isIgnorable(r rune) bool {
-	return r == '\n' || r == '\r' || r == 0xad || (r >= 0x200b && r <= 0x200f) || r == 0x2060 || r == 0xfeff
+	switch {
+	case r == '\n', r == '\r', r == 0x00ad, r == 0x034f, r == 0x061c, r == 0x115f, r == 0x1160,
+		r == 0x17b4, r == 0x17b5, r >= 0x180b && r <= 0x180f,
+		r >= 0x200b && r <= 0x200f, r >= 0x202a && r <= 0x202e,
+		r >= 0x2060 && r <= 0x206f, r == 0x3164, r >= 0xfe00 && r <= 0xfe0f,
+		r == 0xfeff, r == 0xffa0, r >= 0xfff0 && r <= 0xfff8:
+		return true
+	}
+	return false
 }
 
 // visualOrder reorders the glyphs of a text box for display with the

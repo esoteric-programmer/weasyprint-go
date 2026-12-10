@@ -41,6 +41,9 @@ const (
 	clPO                // postfix numeric
 	clWJ                // word joiner
 	clCB                // contingent break (object replacement: atomic inlines)
+	clRI                // regional indicator (flags: pairs)
+	clEB                // emoji base (ideographic, takes modifiers)
+	clEM                // emoji modifier (ideographic)
 )
 
 // lbRange gives the line breaking class of a range of code points.
@@ -94,14 +97,50 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		}
 	}
 	// Combining marks take the class of their base.
+	// (LB9: no break before them.)
+	attached := make([]bool, n)
 	for i := 1; i < n; i++ {
 		if cls[i] == clCM && cls[i-1] != clSP && cls[i-1] != clBK && cls[i-1] != clZW {
 			cls[i] = cls[i-1]
+			attached[i] = true
+		}
+	}
+	// Regional indicators pair up (LB30a): riOdd[i] is whether rune i is
+	// the second of a pair.
+	riSecond := make([]bool, n)
+	for i := 1; i < n; i++ {
+		if cls[i] == clRI && cls[i-1] == clRI && !riSecond[i-1] {
+			riSecond[i] = true
 		}
 	}
 	for i := 1; i < n; i++ {
 		before := cls[i-1]
 		after := cls[i]
+		switch {
+		case attached[i]:
+			out[i] = BreakNone
+			continue
+		case runes[i-1] == 0x200d && before != clBK && before != clSP && before != clZW:
+			// LB8a: no break after a zero width joiner.
+			out[i] = BreakNone
+			continue
+		case after == clRI && riSecond[i]:
+			out[i] = BreakNone // LB30a
+			continue
+		case before == clEB && after == clEM:
+			out[i] = BreakNone // LB30b
+			continue
+		}
+		// Otherwise emoji and regional indicators break like
+		// ideographs (LB31).
+		norm := func(c lbClass) lbClass {
+			switch c {
+			case clEB, clEM, clRI:
+				return clID
+			}
+			return c
+		}
+		before, after = norm(before), norm(after)
 		// Find the class before any spaces.
 		j := i - 1
 		for j >= 0 && cls[j] == clSP {
@@ -109,7 +148,7 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		}
 		var beforeSP lbClass = clAL
 		if j >= 0 {
-			beforeSP = cls[j]
+			beforeSP = norm(cls[j])
 		}
 		b := BreakNone
 		switch {

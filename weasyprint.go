@@ -521,8 +521,11 @@ func (h *HTML) Render(opts *Options) (doc *Document, err error) {
 		lib.CustomDirs = true
 	}
 	resolver := css.NewResolver(h.root, sheets, h.BaseURL)
+	resolver.Hints = svgSizeHints
 	if opts.PresentationalHints {
-		resolver.Hints = presentationalHints
+		resolver.Hints = func(e *html.Node) []css.Decl {
+			return append(svgSizeHints(e), presentationalHints(e)...)
+		}
 	}
 	loadFontFaces(lib, resolver.FontFaces, fetcher, warn)
 	shaper := text.NewShaper(lib)

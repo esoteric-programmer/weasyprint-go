@@ -36,13 +36,16 @@ func assignGrid(table *Box) int {
 	for _, g := range table.Children {
 		if g.Kind == KColGroup {
 			n := 0
+			g.GridX = ncols
 			for _, col := range g.Children {
 				span := col.Span
 				if span < 1 {
 					span = 1
 				}
+				col.GridX = ncols + n
 				n += span
 			}
+			g.Span = n
 			ncols += n
 		}
 	}
@@ -568,12 +571,19 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 	}
 	var newChildren []*Box
 	// Column groups are kept for backgrounds.
+	var colGroups []*Box
 	for _, g := range table.Children {
 		if g.Kind == KColGroup {
-			ng := g.CopyWith(nil)
+			cols := make([]*Box, len(g.Children))
+			for i, col := range g.Children {
+				cols[i] = col.CopyWith(nil)
+			}
+			ng := g.CopyWith(cols)
 			newChildren = append(newChildren, ng)
+			colGroups = append(colGroups, ng)
 		}
 	}
+	initialPosY := posY
 	// Repeated header.
 	if header != nil && !isStart && table.Children[startGroup] != header {
 		hg, h := c.layoutRowGroup(header, table, ti, posY, nil, math.Inf(-1), true, abs, fixed)
@@ -638,6 +648,13 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 			posY += h
 		}
 	}
+	// Columns and column groups span the rows of this fragment (their
+	// backgrounds are painted under the cells originating in them).
+	colsH := posY - initialPosY
+	if len(newChildren) > len(colGroups) {
+		colsH -= ti.spacingV
+	}
+	placeColumns(colGroups, positions, ti.colWidths, initialPosY, math.Max(0, colsH))
 	nt := table.CopyWith(newChildren)
 	nt.NoStartDecor = !isStart || table.NoStartDecor
 	nt.Collapse = ti.collapse
@@ -655,6 +672,34 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 	_, np.Page = pageValues(nt)
 	np.set = true
 	return blockResult{box: nt, resume: resume, next: np}
+}
+
+// placeColumns sets the geometry of column groups and columns: each covers
+// the grid columns it spans (GridX and Span are set by assignGrid).
+func placeColumns(groups []*Box, positions, widths []float64, y, h float64) {
+	place := func(b *Box, gx, span int) {
+		b.MT, b.MR, b.MB, b.ML = 0, 0, 0, 0
+		b.PT, b.PR, b.PB, b.PL = 0, 0, 0, 0
+		b.BT, b.BR, b.BB, b.BL = 0, 0, 0, 0
+		b.Y, b.H = y, h
+		x0, x1 := math.Inf(1), math.Inf(-1)
+		for i := gx; i < gx+span && i < len(positions); i++ {
+			x0 = math.Min(x0, positions[i])
+			x1 = math.Max(x1, positions[i]+widths[i])
+		}
+		if x1 < x0 {
+			// Extra columns without cells.
+			b.X, b.Y, b.W, b.H = 0, 0, 0, 0
+			return
+		}
+		b.X, b.W = x0, x1-x0
+	}
+	for _, g := range groups {
+		for _, col := range g.Children {
+			place(col, col.GridX, max(col.Span, 1))
+		}
+		place(g, g.GridX, g.Span)
+	}
 }
 
 func isPercentStyle(s *css.Style, id css.PropID) bool {
@@ -678,9 +723,11 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 	ng := g.CopyWith(nil)
 	resolvePercentages(ng, table.W)
 	ng.MT, ng.MB, ng.ML, ng.MR = 0, 0, 0, 0
-	ng.X = table.ContentX()
+	// Groups and rows span the columns, without the outer border spacing
+	// (like WeasyPrint): their backgrounds are positioned in this area.
+	ng.X = table.ContentX() + ti.spacingH
 	ng.Y = y
-	ng.W = table.W
+	ng.W = math.Max(0, table.W-2*ti.spacingH)
 	start := 0
 	var rowSkip Skip
 	if skip != nil {
@@ -703,9 +750,9 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 		nr := row.CopyWith(nil)
 		resolvePercentages(nr, table.W)
 		nr.MT, nr.MB, nr.ML, nr.MR = 0, 0, 0, 0
-		nr.X = table.ContentX()
+		nr.X = ng.X
 		nr.Y = posY
-		nr.W = table.W
+		nr.W = ng.W
 		var cells []*Box
 		rowH := 0.0
 		if v, ok := lengthOrAuto(row.Style, css.PHeight, 0); ok && !isPercentStyle(row.Style, css.PHeight) {
@@ -811,7 +858,7 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 		nr.H = rowH
 		out = append(out, laid{nr, cells})
 		posY += rowH + ti.spacingV
-		if ri+1 < n && forcePageBreak(blockLevelPageBreak(row, rows[ri+1])) {
+		if ri+1 < n && c.forceBreak(blockLevelPageBreak(row, rows[ri+1])) {
 			resume = Skip{ri + 1: nil}
 			break
 		}
@@ -894,6 +941,13 @@ func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, sk
 		}
 	}
 	nc.X, nc.Y = x, y
+	// Columns narrower than the padding of their cells (fixed layout) give
+	// cells with the column width: the padding shrinks.
+	if excess := nc.PL + nc.PR + nc.BL + nc.BR - w; excess > 0 && w >= nc.BL+nc.BR {
+		d := math.Min(excess, nc.PR)
+		nc.PR -= d
+		nc.PL -= excess - d
+	}
 	nc.W = math.Max(0, w-nc.PL-nc.PR-nc.BL-nc.BR)
 	nc.H = math.NaN()
 	if empty {

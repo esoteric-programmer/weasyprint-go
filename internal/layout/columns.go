@@ -16,6 +16,23 @@ func isMulticol(b *Box) bool {
 // columnsLayout lays out a multi-column container (CSS Multi-column 1).
 func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cbInfo, pageIsEmpty bool,
 	abs, fixed *absList, adjoining []float64) blockResult {
+	// Positioned multi-column containers are the containing block of
+	// their absolutely positioned descendants.
+	if box.Style.Kw(css.PPosition) != "static" || box.Style.Transforms() != nil {
+		own := &absList{}
+		res := c.columnsLayoutIn(box, bottomSpace, skip, cbi, pageIsEmpty, own, fixed, adjoining)
+		if res.box != nil {
+			for _, a := range own.boxes {
+				c.absoluteLayout(a, res.box, fixed)
+			}
+		}
+		return res
+	}
+	return c.columnsLayoutIn(box, bottomSpace, skip, cbi, pageIsEmpty, abs, fixed, adjoining)
+}
+
+func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi cbInfo, pageIsEmpty bool,
+	abs, fixed *absList, adjoining []float64) blockResult {
 	defer c.lineBarrier()()
 	s := box.Style
 	avail := box.W
@@ -87,6 +104,7 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 		col.PT, col.PR, col.PB, col.PL = 0, 0, 0, 0
 		col.BT, col.BR, col.BB, col.BL = 0, 0, 0, 0
 		col.Marker = nil
+		col.IsColumn = true // a formatting context
 		col.Anchor, col.BookmarkLevel, col.StringSets = "", 0, nil
 		return col
 	}
@@ -98,11 +116,13 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 			// Trial layouts must not keep their footnotes.
 			snap = c.footnoteSnapshot()
 		}
-		savedBottom := c.saveBottom()
-		c.PageBottom = top + h
+		savedBottom, savedTop := c.saveBottom(), c.PageTop
+		// Each column is a fragmentainer starting at top.
+		c.PageBottom, c.PageTop = top+h, top
 		defer func() {
 			c.restoreFootnotes(snap)
 			c.restoreBottom(savedBottom)
+			c.PageTop = savedTop
 			c.excluded = savedExcl
 		}()
 		var cols []*Box
@@ -120,6 +140,12 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 				a, f = &absList{}, &absList{}
 			}
 			res := c.blockContainerLayout(col, 0, rs, pageIsEmpty || i > 0, a, f, nil, false, cbInfo{W: colW, HAuto: true, Style: box.Style})
+			if res.box != nil {
+				// Columns are formatting contexts: they contain their floats.
+				for _, fl := range c.excluded {
+					res.box.H = math.Max(res.box.H, fl.Y+fl.MarginHeight()-res.box.ContentY())
+				}
+			}
 			c.finishBFC(nil)
 			if res.box == nil {
 				// Nothing fits in this column: the content is not done.
@@ -129,6 +155,17 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 				break
 			}
 			res.box.NoStartDecor, res.box.NoEndDecor = false, false
+			if math.IsInf(res.box.H, 1) {
+				// A column ending with a forced break in a trial layout of
+				// unlimited height: its height is its content.
+				bottom := res.box.ContentY()
+				for _, ch := range res.box.Children {
+					if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder {
+						bottom = math.Max(bottom, ch.Y+ch.MarginHeight())
+					}
+				}
+				res.box.H = bottom - res.box.ContentY()
+			}
 			if res.resume == nil {
 				// Columns are formatting contexts: the bottom margin of
 				// their last child is inside them.
@@ -324,7 +361,7 @@ func (c *Context) spanningColumnsLayout(box *Box, bottomSpace float64, skip Skip
 		mc.MT, mc.MB, mc.PT, mc.PB, mc.BT, mc.BB = 0, 0, 0, 0, 0, 0
 		mc.Marker = nil
 		mc.Anchor, mc.BookmarkLevel, mc.StringSets = "", 0, nil
-		res := c.columnsLayout(mc, bottomSpace, gskip, inner, pageIsEmpty, abs, fixed, nil)
+		res := c.columnsLayoutIn(mc, bottomSpace, gskip, inner, pageIsEmpty, abs, fixed, nil)
 		if res.box == nil {
 			resume = Skip{g.start: nil}
 			if gskip != nil {

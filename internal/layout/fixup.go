@@ -9,6 +9,22 @@ import (
 // fixup applies anonymous box generation rules to a freshly built box and
 // returns the box that replaces it (a table becomes a table wrapper).
 func (b *Builder) fixup(box *Box) *Box {
+	switch box.Kind {
+	case KCol:
+		// Columns have no content and column groups only contain columns
+		// (CSS 2.1 17.2.1, rule 1).
+		box.Children = nil
+		return box
+	case KColGroup:
+		var cols []*Box
+		for _, c := range box.Children {
+			if c.Kind == KCol {
+				cols = append(cols, c)
+			}
+		}
+		box.Children = cols
+		return box
+	}
 	if box.Kind != KTable && box.Kind != KRowGroup && box.Kind != KRow {
 		b.wrapOrphanTableParts(box)
 	}
@@ -39,6 +55,13 @@ func isWhitespaceText(box *Box) bool {
 		return false
 	}
 	return strings.Trim(box.Text, " \n\t") == ""
+}
+
+// isTableWhitespace reports whether box is text made of white space only,
+// whatever its white-space property: such text is dropped around table
+// parts (CSS 2.1 17.2.1, rules 1.3 and 1.4).
+func isTableWhitespace(box *Box) bool {
+	return box.Kind == KText && box.Deferred == nil && strings.Trim(box.Text, " \n\t\r\f") == ""
 }
 
 func containsBlockLevel(box *Box) bool {
@@ -190,11 +213,25 @@ func fixupBlockContainer(b *Builder, box *Box) {
 		}
 		run = nil
 	}
+	started := func() bool {
+		for _, c := range run {
+			if !isWhitespaceText(c) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, c := range box.Children {
-		if c.IsBlockLevel() && c.IsInNormalFlow() {
+		switch {
+		case c.IsBlockLevel() && c.IsInNormalFlow():
 			flush()
 			out = append(out, c)
-		} else {
+		case !c.IsInNormalFlow() && !c.IsInlineLevel() && !started():
+			// Like WeasyPrint, floats and absolutely positioned boxes
+			// join inline content only once a line has started.
+			flush()
+			out = append(out, c)
+		default:
 			run = append(run, c)
 		}
 	}
@@ -284,17 +321,25 @@ func (b *Builder) wrapOrphanTableParts(box *Box) {
 		out = append(out, b.fixupTable(t))
 		run = nil
 	}
+	// Whitespace between table parts is dropped; after the last one, it
+	// stays outside the table.
+	var pending []*Box
 	for _, c := range box.Children {
-		if c.IsTablePart() {
+		switch {
+		case c.IsTablePart():
+			pending = nil
 			run = append(run, c)
-		} else if isWhitespaceText(c) && len(run) > 0 {
-			continue
-		} else {
+		case isTableWhitespace(c) && len(run) > 0:
+			pending = append(pending, c)
+		default:
 			flush()
+			out = append(out, pending...)
+			pending = nil
 			out = append(out, c)
 		}
 	}
 	flush()
+	out = append(out, pending...)
 	box.Children = out
 }
 
@@ -307,7 +352,7 @@ func (b *Builder) fixupRow(row *Box) {
 		}
 		content := false
 		for _, c := range run {
-			if !isWhitespaceText(c) {
+			if !isTableWhitespace(c) {
 				content = true
 			}
 		}
@@ -337,7 +382,7 @@ func (b *Builder) fixupRowGroup(g *Box) {
 		}
 		content := false
 		for _, c := range run {
-			if !isWhitespaceText(c) {
+			if !isTableWhitespace(c) {
 				content = true
 			}
 		}
@@ -369,7 +414,7 @@ func (b *Builder) fixupTable(t *Box) *Box {
 		}
 		content := false
 		for _, c := range run {
-			if !isWhitespaceText(c) {
+			if !isTableWhitespace(c) {
 				content = true
 			}
 		}
