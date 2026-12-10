@@ -142,9 +142,20 @@ func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi 
 			res := c.blockContainerLayout(col, 0, rs, pageIsEmpty || i > 0, a, f, nil, false, cbInfo{W: colW, HAuto: true, Style: box.Style})
 			if res.box != nil {
 				// Columns are formatting contexts: they contain their floats.
-				for _, fl := range c.excluded {
-					res.box.H = math.Max(res.box.H, fl.Y+fl.MarginHeight()-res.box.ContentY())
+				// (Only the floats kept in the column: those of content
+				// pushed to the next column are not.)
+				top := res.box.ContentY()
+				var walk func(b *Box)
+				walk = func(b *Box) {
+					for _, ch := range b.Children {
+						if ch.IsFloated() {
+							res.box.H = math.Max(res.box.H, ch.Y+ch.MarginHeight()-top)
+						} else if !ch.EstablishesBFC() {
+							walk(ch)
+						}
+					}
 				}
+				walk(res.box)
 			}
 			c.finishBFC(nil)
 			if res.box == nil {
@@ -204,12 +215,19 @@ func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi 
 			if lo > hi {
 				lo = hi
 			}
-			if _, rs, _ := layoutColumns(lo, false); rs == nil {
+			// Content fits columns of height h when nothing is left and
+			// nothing overflows them.
+			// (Columns ending with a break fill their height.)
+			fits := func(h float64) bool {
+				cols, rs, _ := layoutColumns(h, false)
+				return rs == nil && (len(cols) == 0 || cols[len(cols)-1].H <= h+1e-6)
+			}
+			if fits(lo) {
 				hi = lo
 			} else {
 				for i := 0; i < 16 && hi-lo > 0.5; i++ {
 					mid := (lo + hi) / 2
-					if _, rs, _ := layoutColumns(mid, false); rs == nil {
+					if fits(mid) {
 						hi = mid
 					} else {
 						lo = mid

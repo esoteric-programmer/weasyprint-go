@@ -168,7 +168,9 @@ func (c *Context) inlineWidth(line *Box, minimum bool) float64 {
 	best := 0.0
 	cur := indent
 	trailing := 0.0 // width of trailing collapsible spaces in cur
+	atStart := true // first line (text-indent)
 	finish := func() {
+		atStart = false
 		w := cur - trailing
 		if w > best {
 			best = w
@@ -198,7 +200,8 @@ func (c *Context) inlineWidth(line *Box, minimum bool) float64 {
 					w = tabWidth(item, cur, 0)
 				}
 				if isCollapsibleSpace(item, r) {
-					if cur == 0 && minimum {
+					// Collapsible spaces at line starts are removed.
+					if cur == 0 || (atStart && cur == indent) {
 						continue
 					}
 					trailing += w

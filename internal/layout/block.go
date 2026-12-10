@@ -242,6 +242,19 @@ func heightBehavesAsAuto(b *Box) bool {
 // Fragmentation 3: scroll containers, and clipped boxes of a fixed height,
 // like WeasyPrint): its content overflows instead.
 func isMonolithic(b *Box) bool {
+	// Size containment (contain: size or strict).
+	switch v := b.Style.Get(css.PContain).(type) {
+	case css.Keyword:
+		if v == "strict" {
+			return true
+		}
+	case []string:
+		for _, k := range v {
+			if k == "size" {
+				return true
+			}
+		}
+	}
 	switch b.Style.Kw(css.POverflow) {
 	case "auto", "scroll":
 		return true

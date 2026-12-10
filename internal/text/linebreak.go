@@ -44,6 +44,7 @@ const (
 	clRI                // regional indicator (flags: pairs)
 	clEB                // emoji base (ideographic, takes modifiers)
 	clEM                // emoji modifier (ideographic)
+	clIN                // inseparable (leaders, ellipsis)
 )
 
 // lbRange gives the line breaking class of a range of code points.
@@ -78,6 +79,7 @@ type BreakOptions struct {
 	BreakAll bool // word-break: break-all (emergency breaks between letters)
 	KeepAll  bool // word-break: keep-all
 	Anywhere bool // overflow-wrap: anywhere (emergency breaks anywhere)
+	Loose    bool // line-break: loose (breaks before inseparables and postfixes after ideographs)
 }
 
 // Breaks computes break opportunities. The result has len(runes)+1
@@ -130,6 +132,12 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		case before == clEB && after == clEM:
 			out[i] = BreakNone // LB30b
 			continue
+		case opt.Loose && before == clID && (after == clIN || after == clPO):
+			out[i] = BreakAllowed
+			continue
+		case after == clIN && before != clBK && before != clSP && before != clZW:
+			out[i] = BreakNone // LB22
+			continue
 		}
 		// Otherwise emoji and regional indicators break like
 		// ideographs (LB31).
@@ -137,6 +145,8 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			switch c {
 			case clEB, clEM, clRI:
 				return clID
+			case clIN:
+				return clAL
 			}
 			return c
 		}
@@ -199,8 +209,10 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			b = BreakAllowed
 		case before == clPR && (after == clNU || after == clID || after == clAL):
 			b = BreakNone
-		case after == clPO && before == clNU:
-			b = BreakNone
+		case after == clPO && (before == clNU || before == clID || before == clAL):
+			b = BreakNone // LB23a, LB24, LB25
+		case before == clPO && after == clAL, before == clAL && after == clPR:
+			b = BreakNone // LB24
 		case before == clIS && after == clOP:
 			b = BreakAllowed
 		case before == clIS && after == clNU && !(i >= 2 && cls[i-2] == clNU):

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/layout"
+	"github.com/esoteric-programmer/weasyprint-go/internal/text"
 )
 
 // lineWidths returns, per paragraph, the widths of its lines and the
@@ -216,5 +217,65 @@ func TestPreWrapHangingSpaces(t *testing.T) {
 	}
 	if right := first.X + first.W; math.Abs(right-36) > 0.01 {
 		t.Errorf("first line of right-aligned text ends at %v, want 36", right)
+	}
+}
+
+// text-align-last: justify justifies the last line.
+func TestTextAlignLastJustify(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style><p style="width:300px;text-align-last:justify">a b</p>`, nil)
+	var xs []float64
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KText {
+			xs = append(xs, b.X+b.W)
+		}
+	})
+	if len(xs) == 0 || xs[len(xs)-1] < 299 {
+		t.Errorf("last line not justified: text ends at %v", xs)
+	}
+}
+
+// overflow-wrap does not break lines that cannot wrap.
+func TestOverflowWrapNowrap(t *testing.T) {
+	doc, _ := render(t, `<p style="width:50px;overflow-wrap:break-word;white-space:nowrap">aaaaaaaaaaaaaaaaaaaa</p>`, nil)
+	n := 0
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KLine {
+			n++
+		}
+	})
+	if n != 1 {
+		t.Errorf("%d lines, want 1", n)
+	}
+}
+
+// hyphens: none: soft hyphens are no break opportunities.
+func TestHyphensNoneSoftHyphen(t *testing.T) {
+	doc, _ := render(t, `<p style="width:3em;hyphens:none">aaaa&shy;bbbb&shy;cccc</p>`, nil)
+	n := 0
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KLine {
+			n++
+		}
+	})
+	if n != 1 {
+		t.Errorf("%d lines, want 1", n)
+	}
+}
+
+// text-justify: none disables justification; line-break: loose allows
+// breaks before postfixes after ideographs.
+func TestTextJustifyNoneAndLooseBreaks(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style><p style="width:300px;text-align-last:justify;text-justify:none">a b</p>`, nil)
+	var end float64
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KText {
+			end = math.Max(end, b.X+b.W)
+		}
+	})
+	if end > 100 {
+		t.Errorf("text justified despite text-justify: none (ends at %v)", end)
+	}
+	if b := text.Breaks([]rune("文\u2103"), text.BreakOptions{Loose: true}); b[1] != text.BreakAllowed {
+		t.Error("no loose break before a postfix")
 	}
 }

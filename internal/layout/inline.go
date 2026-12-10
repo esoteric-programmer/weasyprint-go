@@ -204,11 +204,23 @@ func (c *Context) flatten(line *Box) *flatLine {
 		case "keep-all":
 			opt.KeepAll = true
 		}
-		if line.Style.Kw(css.POverflowWrap) == "anywhere" {
+		if line.Style.Kw(css.POverflowWrap) == "anywhere" || line.Style.Kw(css.PLineBreak) == "anywhere" {
 			opt.Anywhere = true
 		}
+		opt.Loose = line.Style.Kw(css.PLineBreak) == "loose"
 	}
 	global := text.Breaks(runes, opt)
+	// line-break: loose on inline boxes (the breaks before a rune use the
+	// rune's style).
+	var loose []text.Break
+	for _, o := range offsets {
+		if it := &fl.items[o.item]; it.kind == itText && it.box.Style.Kw(css.PLineBreak) == "loose" && !opt.Loose {
+			lo := opt
+			lo.Loose = true
+			loose = text.Breaks(runes, lo)
+			break
+		}
+	}
 	// A break between two items is allowed by the white-space of their
 	// nearest common ancestor (CSS Text 3 §5.1), breaks inside an item by
 	// its own.
@@ -250,6 +262,9 @@ func (c *Context) flatten(line *Box) *flatLine {
 			n := len(it.shaped.Runes)
 			it.breaks = make([]text.Break, n+1)
 			copy(it.breaks, global[o.start:o.start+n+1])
+			if loose != nil && it.box.Style.Kw(css.PLineBreak) == "loose" {
+				copy(it.breaks, loose[o.start:o.start+n+1])
+			}
 			if !it.wrap {
 				for i := 1; i < n; i++ {
 					if it.breaks[i] != text.BreakMandatory {
@@ -272,8 +287,18 @@ func (c *Context) flatten(line *Box) *flatLine {
 					}
 				}
 			}
-			if it.wrap && it.box.Style.Kw(css.PHyphens) == "auto" {
-				c.addAutoHyphens(it)
+			switch it.box.Style.Kw(css.PHyphens) {
+			case "auto":
+				if it.wrap {
+					c.addAutoHyphens(it)
+				}
+			case "none":
+				// Soft hyphens are no break opportunities.
+				for i, b := range it.breaks {
+					if b == text.BreakHyphen {
+						it.breaks[i] = text.BreakNone
+					}
+				}
 			}
 		} else {
 			it.breaks = []text.Break{global[o.start], global[o.start+1]}
@@ -681,6 +706,9 @@ func (it *lineIterator) breakLine(start linePos, x, maxX, y float64, placed map[
 	}
 	overflowWrap := it.src.Style.Kw(css.POverflowWrap)
 	breakWord := overflowWrap == "break-word" || overflowWrap == "anywhere" || it.src.Style.Kw(css.PWordBreak) == "break-word"
+	if ws := it.src.Style.WhiteSpace(); ws == "nowrap" || ws == "pre" {
+		breakWord = false // overflow-wrap only applies where lines wrap
+	}
 	// Inline boxes open at the start of the line that started earlier have
 	// no start edge on this line.
 	p := start
@@ -979,14 +1007,22 @@ func (it *lineIterator) buildLine(start, end linePos, x0, textIndent, avail, y f
 		align = style.TextAlignLast()
 	}
 	hang := hangingWidth(line)
+	if forced || end.item >= len(items) {
+		// Before a forced break or the end of the block, spaces only
+		// hang conditionally: the part that does not fit.
+		hang = math.Min(hang, math.Max(0, width-(avail-textIndent)))
+	}
 	width -= hang
-	if (align == "justify") && !last {
+	// (Last lines are justified with text-align-last: justify.)
+	justified := false
+	if align == "justify" && style.Kw(css.PTextJustify) != "none" {
 		extra := avail - textIndent - width
 		// text-wrap-style: pretty may shrink spaces (see pretty.go).
 		if extra > 0 || (extra < -1e-6 && style.Kw(css.PTextWrapStyle) == "pretty") {
 			if n := countSpaces(line); n > 0 {
 				addJustification(line, extra/float64(n))
 				width = positionInline(line, x0+textIndent) - hang
+				justified = true
 			}
 		}
 	}
@@ -997,7 +1033,7 @@ func (it *lineIterator) buildLine(start, end linePos, x0, textIndent, avail, y f
 	case "center":
 		offset = (avail - textIndent - width) / 2
 	}
-	if style.Kw(css.PDirection) == "rtl" && (align == "justify") && last {
+	if style.Kw(css.PDirection) == "rtl" && align == "justify" && !justified {
 		offset = avail - textIndent - width
 	}
 	if offset != 0 {

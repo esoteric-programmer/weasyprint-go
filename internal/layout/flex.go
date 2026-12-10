@@ -356,6 +356,21 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 				keepCross = append(keepCross, lc)
 				y += lc + gapCross
 			}
+			if len(keepLines) == 0 && skip == nil && resume != nil {
+				// Nothing fits: the container goes to the next
+				// fragmentainer.
+				for _, line := range lines {
+					for _, it := range line {
+						if it.laid != nil {
+							c.unlayoutFootnotes([]*Box{it.laid})
+						}
+					}
+				}
+				if box.EstablishesBFC() {
+					c.finishBFC(nil)
+				}
+				return blockResult{}
+			}
 			lines, lineCross = keepLines, keepCross
 			crossSize = 0
 			for i, lc := range lineCross {
@@ -749,7 +764,7 @@ func (c *Context) layoutFlexItemPaged(orig *Box, w float64, cbi cbInfo, skip Ski
 		b.NoStartDecor = true
 		return b, nil
 	}
-	if b.Kind != KBlock && b.Kind != KInlineBlock {
+	if (b.Kind != KBlock && b.Kind != KInlineBlock) || isMonolithic(b) {
 		nb := c.layoutFlexItem(orig, w, math.NaN(), cbi)
 		nb.Translate(0, y-nb.Y)
 		return nb, nil

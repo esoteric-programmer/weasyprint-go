@@ -700,3 +700,36 @@ func TestMarginsAndFloatOnlyContent(t *testing.T) {
 		t.Errorf("flow root height %v and next at %v; want 10 and %v", r.H, n.Y, r.Y+10)
 	}
 }
+
+// Balanced columns are tall enough for their monolithic content, and flex
+// containers whose content fits no column part go to the next one.
+func TestColumnBalanceMonolithicFlex(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div id=m style="width:100px;columns:2;column-gap:0"><div style="height:20px"></div><div style="display:flex"><div style="contain:size;height:100px;width:50px"></div></div></div>`, nil)
+	if m := boxesByID(doc)["m"][0].box; m.H < 100 {
+		t.Errorf("balanced multicol height %v, want at least 100 (monolithic item)", m.H)
+	}
+}
+
+// Leading collapsible spaces after a forced break are not in the
+// max-content width; spaces before the end of a block hang only when they
+// do not fit.
+func TestMaxContentLeadingSpaceAndConditionalHang(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;font:20px monospace}</style>
+<div id=f style="float:left"><span style="white-space:pre">ab&#10;</span><span> cd</span></div>
+<div style="clear:both;white-space:pre-wrap"><span id=s style="display:inline-block;text-align:right">x </span></div>`, nil)
+	b := boxesByID(doc)
+	if f := b["f"][0].box; f.W > 2*20*0.61 {
+		t.Errorf("float width %v includes a leading space", f.W)
+	}
+	s := b["s"][0].box
+	var tx float64 = -1
+	s.Descendants(func(d *layout.Box) {
+		if d.Kind == layout.KText && tx < 0 {
+			tx = d.X
+		}
+	})
+	if tx != s.ContentX() {
+		t.Errorf("text at %v, want %v (the space does not hang)", tx, s.ContentX())
+	}
+}

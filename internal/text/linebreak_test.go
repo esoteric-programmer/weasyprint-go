@@ -80,3 +80,13 @@ func TestBreaksJoinersAndEmoji(t *testing.T) {
 		t.Errorf("no break between two flags: %v", b)
 	}
 }
+
+// No breaks before inseparable characters or postfixes after ideographs.
+func TestBreaksInseparableAndPostfix(t *testing.T) {
+	for _, s := range []string{"文…", "文℃", "文％"} {
+		r := []rune(s)
+		if b := Breaks(r, BreakOptions{}); b[1] != BreakNone {
+			t.Errorf("%q: break before rune 1", s)
+		}
+	}
+}

@@ -304,6 +304,38 @@ func parseSpacing(ts []Token, ctx *ParseCtx) Value {
 	return lengthKw(true, true, "normal")(ts, ctx)
 }
 
+// parseContain parses contain: none | strict | content |
+// [size || inline-size || layout || style || paint].
+func parseContain(ts []Token, _ *ParseCtx) Value {
+	if t, ok := single(ts); ok && t.Type == TIdent {
+		switch t.Value {
+		case "none", "strict", "content":
+			return Keyword(t.Value)
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range ts {
+		if t.Type != TIdent {
+			return nil
+		}
+		switch t.Value {
+		case "size", "inline-size", "layout", "style", "paint":
+			if seen[t.Value] || (t.Value == "size" && seen["inline-size"]) || (t.Value == "inline-size" && seen["size"]) {
+				return nil
+			}
+			seen[t.Value] = true
+			out = append(out, t.Value)
+		default:
+			return nil
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func parseTextDecorationLine(ts []Token, _ *ParseCtx) Value {
 	if t, ok := single(ts); ok && t.IsIdent("none") {
 		return Keyword("none")
@@ -1308,6 +1340,9 @@ var (
 	PTransform            = def("transform", false, Keyword("none"), parseTransform)
 	PTransformOrigin      = def("transform-origin", false, Position{"left", Percent(50), "top", Percent(50)}, parseSinglePosition)
 	PObjectFit            = def("object-fit", false, Keyword("fill"), kw("fill", "contain", "cover", "none", "scale-down"))
+	PContain              = def("contain", false, Keyword("none"), parseContain)
+	PLineBreak            = def("line-break", true, Keyword("auto"), kw("auto", "loose", "normal", "strict", "anywhere"))
+	PTextJustify          = def("text-justify", true, Keyword("auto"), kw("auto", "none", "inter-word", "inter-character", "distribute"))
 	PObjectPosition       = def("object-position", false, Position{"left", Percent(50), "top", Percent(50)}, parseSinglePosition)
 	PImageRendering       = def("image-rendering", true, Keyword("auto"), kw("auto", "crisp-edges", "pixelated", "smooth", "high-quality"))
 	PClip                 = def("clip", false, Keyword("auto"), parseClip)

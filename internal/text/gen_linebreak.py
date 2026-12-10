@@ -6,8 +6,8 @@ Usage: python3 gen_linebreak.py LineBreak.txt > linebreak_tables.go
 The classes the line breaker does not distinguish are resolved like rule
 LB1 of UAX #14 (AI, SG, XX → AL; SA → CM for marks, AL otherwise; CJ → NS)
 or mapped to the nearest class it handles (CP → CL, CR/LF/NL → BK, Hangul
-jamo and syllables → ID, ZWJ → CM, HL, IN and the Aksara classes → AL;
-RI, EB and EM are kept). AL is the default and is not stored.
+jamo and syllables → ID, ZWJ → CM, HL and the Aksara classes → AL;
+IN, RI, EB and EM are kept). AL is the default and is not stored.
 """
 
 import re
@@ -22,6 +22,7 @@ CLASSES = {
     'CR': 'clBK', 'LF': 'clBK', 'NL': 'clBK', 'PR': 'clPR', 'PO': 'clPO',
     'WJ': 'clWJ', 'CB': 'clCB', 'H2': 'clID', 'H3': 'clID', 'JL': 'clID',
     'JV': 'clID', 'JT': 'clID', 'EB': 'clEB', 'EM': 'clEM', 'RI': 'clRI',
+    'IN': 'clIN',
 }
 
 line = re.compile(r'^([0-9A-F]+)(?:\.\.([0-9A-F]+))?\s*;\s*(\w+)')
