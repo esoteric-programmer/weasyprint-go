@@ -590,6 +590,7 @@ func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		nb.NoEndDecor = true
 		nb.MB, nb.PB, nb.BB = 0, 0, 0
 	}
+	c.adoptPlaceholders(nb.Children, abs, fixed)
 	if box.Style.Kw(css.PPosition) != "static" {
 		for _, a := range abs.boxes {
 			c.absoluteLayout(a, nb, fixed)

@@ -536,6 +536,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	}
 	mn, mx := minMaxHeight(nb, cbi)
 	nb.H = math.Max(mn, math.Min(mx, nb.H))
+	c.adoptPlaceholders(nb.Children, abs, fixed)
 	if box.Style.Kw(css.PPosition) != "static" {
 		for _, a := range abs.boxes {
 			c.absoluteLayout(a, nb, fixed)
@@ -873,6 +874,40 @@ func resolveFlexible(line []*flexItem, avail float64) {
 
 // layoutFlexItem lays out an item with a given content width (and
 // optionally height) at (0, 0).
+// adoptPlaceholders adds to abs and fixed the absolutely positioned boxes
+// in laid out flex or grid items whose containing block is outside the
+// items (items are laid out with lists of their own).
+func (c *Context) adoptPlaceholders(items []*Box, abs, fixed *absList) {
+	var walk func(b *Box, inAbsCB, inFixedCB bool)
+	walk = func(b *Box, inAbsCB, inFixedCB bool) {
+		for _, ch := range b.Children {
+			if ch.IsAbsPlaceholder {
+				if ch.Style.Kw(css.PPosition) == "fixed" {
+					if !inFixedCB {
+						fixed.add(ch)
+					}
+				} else if !inAbsCB {
+					abs.add(ch)
+				}
+				continue
+			}
+			if ch.Style == nil || ch.Kind == KText || ch.Kind == KLine {
+				walk(ch, inAbsCB, inFixedCB)
+				continue
+			}
+			tr := ch.Style.Transforms() != nil
+			walk(ch, inAbsCB || tr || ch.Style.Kw(css.PPosition) != "static", inFixedCB || tr)
+		}
+	}
+	for _, it := range items {
+		if it.IsAbsPlaceholder || it.Style == nil {
+			continue
+		}
+		tr := it.Style.Transforms() != nil
+		walk(it, tr || it.Style.Kw(css.PPosition) != "static", tr)
+	}
+}
+
 func (c *Context) layoutFlexItem(orig *Box, w, h float64, cbi cbInfo) *Box {
 	b := orig.Copy()
 	b.X, b.Y = 0, 0

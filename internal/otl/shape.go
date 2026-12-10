@@ -460,7 +460,7 @@ func (s *shaper) fallbackOutput(in Input) []Glyph {
 
 func (s *shaper) setUnicodeProps(g *Glyph) {
 	r := g.cp
-	g.ignorable = isDefaultIgnorable(r)
+	g.ignorable = isDefaultIgnorable(r) || r == '\n' || r == '\r' // Pango shows line breaks as empty glyphs
 	g.zwnj = r == 0x200c
 	g.zwj = r == 0x200d
 	if r >= 0x300 {

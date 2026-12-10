@@ -63,8 +63,9 @@ func (c *Context) avoidCollisions(box *Box, cbi cbInfo, cb *Box, outer bool) (fl
 		maxLeft = cbX
 		maxRight = cbX + cbi.W
 		if !outer {
-			maxLeft += nanTo0(box.ML)
-			maxRight -= nanTo0(box.MR)
+			// The specified margins: used ones may fill the line.
+			maxLeft += specifiedMargin(box, css.PMarginLeft, cbi.W)
+			maxRight -= specifiedMargin(box, css.PMarginRight, cbi.W)
 		}
 		hasBounds := false
 		for _, s := range colliding {
@@ -99,6 +100,18 @@ func (c *Context) avoidCollisions(box *Box, cbi cbInfo, cb *Box, outer bool) (fl
 		posY -= nanTo0(box.MT)
 	}
 	return posX, posY, avail
+}
+
+// specifiedMargin returns a horizontal margin of box as specified (0 for
+// auto).
+func specifiedMargin(box *Box, id css.PropID, cbW float64) float64 {
+	if box.Style == nil || box.Kind == KLine {
+		return 0
+	}
+	if v, ok := lengthOrAuto(box.Style, id, cbW); ok {
+		return v
+	}
+	return 0
 }
 
 // floatLayout lays out a floating box and adds it to the exclusions.

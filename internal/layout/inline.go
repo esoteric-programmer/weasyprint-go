@@ -434,7 +434,7 @@ func (it *lineIterator) nextLine() (*Box, Skip, bool) {
 		// (Not for lines that cannot wrap, which browsers keep beside the
 		// floats.)
 		ws := it.src.Style.WhiteSpace()
-		if ws != "pre" && ws != "nowrap" && line.W-hangingWidth(line)-trailingSpaceWidth(line) > avail+1e-6 && retries < 8 {
+		if cw := line.W - trailingSpaceWidth(line); ws != "pre" && ws != "nowrap" && cw > 1e-6 && cw > avail+1e-6 && retries < 8 {
 			next := math.Inf(1)
 			for _, f := range it.c.excluded {
 				if b := f.Y + f.MarginHeight(); b > y+1e-6 && f.Y < y+math.Max(line.H, strutH)-1e-6 {
@@ -461,6 +461,11 @@ func (it *lineIterator) nextLine() (*Box, Skip, bool) {
 			}
 		}
 		break
+	}
+	// An empty line (holding only floats or absolutely positioned boxes)
+	// is not moved below the floats: it takes no room.
+	if line.Y > it.y && line.H == 0 && isPhantomLine(line) {
+		line.Y = it.y
 	}
 	// Waiting floats go below the line.
 	for _, idx := range waiting {
@@ -802,7 +807,14 @@ func (it *lineIterator) breakLine(start linePos, x, maxX, y float64, placed map[
 			if it.collect != nil {
 				break
 			}
-			if _, ok := placed[p.item]; !ok {
+			if nf, ok := placed[p.item]; ok && nf == nil {
+				// Left for after the line.
+				waiting = append(waiting, p.item)
+			} else if !ok && len(waiting) > 0 {
+				// Floats are not placed above earlier ones.
+				waiting = append(waiting, p.item)
+				placed[p.item] = nil
+			} else if !ok {
 				fb := item.box.Copy()
 				fb.X = it.cb.ContentX()
 				fb.Y = y
@@ -1529,8 +1541,9 @@ func (c *Context) inlineBoxVerticality(b *Box, tb *[]*Box, baselineY float64) (f
 			continue
 		}
 		va := ch.Style.Get(css.PVerticalAlign)
-		if ch.Kind == KText || ch.Kind == KLeader || (ch.Anonymous && ch.Kind != KInline) {
-			// Anonymous boxes have the initial vertical-align.
+		if ch.Kind == KText || ch.Kind == KLeader || (ch.Anonymous && ch.Kind != KInline && ch.Kind != KTableWrapper) {
+			// Anonymous boxes have the initial vertical-align (table
+			// wrappers have the one of their table).
 			va = css.Keyword("baseline")
 		}
 		var childBaseline float64

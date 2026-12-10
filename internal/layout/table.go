@@ -153,17 +153,36 @@ func (c *Context) columnPreferred(table *Box, ti *tableInfo) ([]float64, []float
 	mins := make([]float64, n)
 	maxs := make([]float64, n)
 	pcts := make([]float64, n)
-	// Column element widths.
-	for i, col := range colElements(table) {
-		if i >= n {
-			break
-		}
-		if l, ok := col.Style.Get(css.PWidth).(css.Length); ok {
+	// Column and column group widths, with their min and max widths (like
+	// WeasyPrint's column_group_content_width).
+	contribute := func(i int, st *css.Style) {
+		w := 0.0
+		if l, ok := st.Get(css.PWidth).(css.Length); ok {
 			if l.Unit == "%" {
-				pcts[i] = l.V
+				pcts[i] = math.Max(pcts[i], l.V)
 			} else {
-				mins[i] = math.Max(mins[i], l.V)
-				maxs[i] = math.Max(maxs[i], l.V)
+				w = l.V
+			}
+		}
+		if l, ok := st.Get(css.PMaxWidth).(css.Length); ok && l.Unit != "%" {
+			w = math.Min(w, l.V)
+		}
+		if l, ok := st.Get(css.PMinWidth).(css.Length); ok && l.Unit != "%" {
+			w = math.Max(w, l.V)
+		}
+		mins[i] = math.Max(mins[i], w)
+		maxs[i] = math.Max(maxs[i], w)
+	}
+	for _, g := range table.Children {
+		if g.Kind != KColGroup {
+			continue
+		}
+		for _, col := range g.Children {
+			for i := col.GridX; i < col.GridX+max(col.Span, 1) && i < n; i++ {
+				contribute(i, g.Style)
+				if !col.Anonymous {
+					contribute(i, col.Style)
+				}
 			}
 		}
 	}
@@ -1098,7 +1117,7 @@ type borderSpec struct {
 	width float64
 	style string
 	color css.Color
-	prio  int // source priority: cell 4, row 3, row group 2, column 1, table 0
+	prio  int // source priority: cell 5, row 4, row group 3, column 2, column group 1, table 0
 }
 
 var styleScore = map[string]int{
@@ -1187,14 +1206,34 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 		set(&cb.vertical[r][0], sideSpec(ts, 3, 0))
 		set(&cb.vertical[r][ncols], sideSpec(ts, 1, 0))
 	}
-	// Columns.
-	for ci, col := range colElements(table) {
-		if ci >= ncols {
-			break
+	// Column groups, then columns (GridX and Span set by assignGrid).
+	edges := func(st *css.Style, gx, span, prio int) {
+		if gx >= ncols || span < 1 {
+			return
 		}
+		end := min(gx+span, ncols)
 		for r := 0; r < nr; r++ {
-			set(&cb.vertical[r][ci], sideSpec(col.Style, 3, 1))
-			set(&cb.vertical[r][ci+1], sideSpec(col.Style, 1, 1))
+			set(&cb.vertical[r][gx], sideSpec(st, 3, prio))
+			set(&cb.vertical[r][end], sideSpec(st, 1, prio))
+		}
+		for c := gx; c < end; c++ {
+			set(&cb.horizontal[0][c], sideSpec(st, 0, prio))
+			set(&cb.horizontal[nr][c], sideSpec(st, 2, prio))
+		}
+	}
+	for _, g := range table.Children {
+		if g.Kind == KColGroup {
+			edges(g.Style, g.GridX, g.Span, 1)
+		}
+	}
+	for _, g := range table.Children {
+		if g.Kind != KColGroup {
+			continue
+		}
+		for _, col := range g.Children {
+			if !col.Anonymous {
+				edges(col.Style, col.GridX, max(col.Span, 1), 2)
+			}
 		}
 	}
 	// Row groups and rows.
@@ -1205,21 +1244,21 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 		}
 		first, last := ri, ri+len(g.Children)-1
 		for c := 0; c < ncols; c++ {
-			set(&cb.horizontal[first][c], sideSpec(g.Style, 0, 2))
-			set(&cb.horizontal[last+1][c], sideSpec(g.Style, 2, 2))
+			set(&cb.horizontal[first][c], sideSpec(g.Style, 0, 3))
+			set(&cb.horizontal[last+1][c], sideSpec(g.Style, 2, 3))
 		}
 		for r := first; r <= last; r++ {
-			set(&cb.vertical[r][0], sideSpec(g.Style, 3, 2))
-			set(&cb.vertical[r][ncols], sideSpec(g.Style, 1, 2))
+			set(&cb.vertical[r][0], sideSpec(g.Style, 3, 3))
+			set(&cb.vertical[r][ncols], sideSpec(g.Style, 1, 3))
 		}
 		for _, row := range g.Children {
 			cb.rowIndex[row] = ri
 			for c := 0; c < ncols; c++ {
-				set(&cb.horizontal[ri][c], sideSpec(row.Style, 0, 3))
-				set(&cb.horizontal[ri+1][c], sideSpec(row.Style, 2, 3))
+				set(&cb.horizontal[ri][c], sideSpec(row.Style, 0, 4))
+				set(&cb.horizontal[ri+1][c], sideSpec(row.Style, 2, 4))
 			}
-			set(&cb.vertical[ri][0], sideSpec(row.Style, 3, 3))
-			set(&cb.vertical[ri][ncols], sideSpec(row.Style, 1, 3))
+			set(&cb.vertical[ri][0], sideSpec(row.Style, 3, 4))
+			set(&cb.vertical[ri][ncols], sideSpec(row.Style, 1, 4))
 			ri++
 		}
 	}
@@ -1235,17 +1274,17 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 				rs = 1
 			}
 			for c := cell.GridX; c < cell.GridX+cs && c < ncols; c++ {
-				set(&cb.horizontal[r][c], sideSpec(cell.Style, 0, 4))
+				set(&cb.horizontal[r][c], sideSpec(cell.Style, 0, 5))
 				if r+rs <= nr {
-					set(&cb.horizontal[r+rs][c], sideSpec(cell.Style, 2, 4))
+					set(&cb.horizontal[r+rs][c], sideSpec(cell.Style, 2, 5))
 				}
 			}
 			for rr := r; rr < r+rs && rr < nr; rr++ {
 				if cell.GridX < ncols+1 {
-					set(&cb.vertical[rr][cell.GridX], sideSpec(cell.Style, 3, 4))
+					set(&cb.vertical[rr][cell.GridX], sideSpec(cell.Style, 3, 5))
 				}
 				if cell.GridX+cs <= ncols {
-					set(&cb.vertical[rr][cell.GridX+cs], sideSpec(cell.Style, 1, 4))
+					set(&cb.vertical[rr][cell.GridX+cs], sideSpec(cell.Style, 1, 5))
 				}
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/esoteric-programmer/weasyprint-go/internal/css"
 	"github.com/esoteric-programmer/weasyprint-go/internal/layout"
 )
 
@@ -576,5 +577,126 @@ func TestLineBelowFloats(t *testing.T) {
 <div style="float:left;width:150px;height:75px"></div><div style="float:right;width:300px;height:75px"></div><span></span> <span id=s></span>`, nil)
 	if s := boxesByID(doc)["s"][0].box; s.Y != 150 || s.X != 0 {
 		t.Errorf("second inline block at %v,%v; want 0,150", s.X, s.Y)
+	}
+}
+
+// A float that does not fit on a line waits for the line's end, and the
+// floats after it are not placed above it; block formatting contexts next
+// to floats ignore the margins that fill their line.
+func TestFloatOrderAndBFCBesideFloats(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} .f{float:left;height:20px}</style>
+<div style="width:300px"><div class=f id=a style="width:200px"></div> <div class=f id=b style="width:150px"></div> <div class=f id=c style="width:50px"></div></div>
+<div style="width:400px;clear:both"><div style="float:left;width:150px;height:75px"></div><div id=d style="overflow:hidden;width:200px;height:50px"></div></div>`, nil)
+	b := boxesByID(doc)
+	bb, c := b["b"][0].box, b["c"][0].box
+	if bb.Y != 20 || c.Y < bb.Y {
+		t.Errorf("floats b at %v and c at %v; want b at 20 and c not above", bb.Y, c.Y)
+	}
+	if d := b["d"][0].box; d.BorderBoxX() != 150 {
+		t.Errorf("block formatting context at x=%v; want 150, beside the float", d.BorderBoxX())
+	}
+}
+
+// Column groups and columns take part in collapsed borders.
+func TestCollapsedColumnGroupBorders(t *testing.T) {
+	doc, _ := render(t, `<table style="border-collapse:collapse"><colgroup style="border-top:3px solid"><col><col></colgroup>
+<tr><td style="width:20px;height:20px"></td><td style="width:20px"></td></tr></table>`, nil)
+	var table *layout.Box
+	doc.pages[0].Box.Descendants(func(b *layout.Box) {
+		if b.Kind == layout.KTable {
+			table = b
+		}
+	})
+	n := 0
+	for _, s := range table.Collapse.CollapsedSegments(table) {
+		if !s.Vertical && s.Width == 3 {
+			n++
+		}
+	}
+	if n == 0 {
+		t.Error("no border from the column group")
+	}
+}
+
+// Margins collapse through boxes holding only out-of-flow boxes and
+// through intrinsic heights; boxes clipping fixed heights do not break.
+func TestMarginsThroughPhantomLinesAndMonolithic(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:400px 350px} body{margin:0}</style>
+<div style="border-top:1px solid"><div style="margin-bottom:50px;height:10px"></div>
+<div id=b style="margin-top:100px;position:relative"><div style="position:absolute"></div></div><div id=c style="margin-top:150px;height:10px"></div></div>
+<div id=d style="height:min-content;border-top:1px solid"><div style="height:10px;margin-bottom:30px"></div></div>
+<div style="overflow:hidden;height:100px"><div style="height:400px"></div></div>`, nil)
+	b := boxesByID(doc)
+	if c := b["c"][0].box; c.BorderBoxY() != 1+10+150 {
+		t.Errorf("c at %v, want %v", c.BorderBoxY(), 1+10+150)
+	}
+	if d := b["d"][0].box; d.H != 10 {
+		t.Errorf("min-content height %v, want 10", d.H)
+	}
+	if len(doc.pages) != 1 {
+		t.Errorf("%d pages, want 1 (monolithic box)", len(doc.pages))
+	}
+}
+
+// Inline tables are vertically aligned with the vertical-align of their
+// table.
+func TestInlineTableVerticalAlign(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div><span id=t style="display:inline-table;vertical-align:top;border-top:3px solid;width:50px"></span></div>`, nil)
+	if tw := boxesByID(doc)["t"]; len(tw) == 0 || tw[0].box.Y != 0 {
+		t.Errorf("inline table not at the top of its line: %+v", tw)
+	}
+}
+
+// Absolutely positioned boxes in flex and grid items whose containing
+// block is outside the items are laid out.
+func TestAbsoluteInFlexAndGridItems(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0}</style>
+<div style="display:grid;position:relative;width:100px;height:100px"><div style="display:flex"><div id=a style="position:absolute;top:10px;width:30px;height:20px"></div></div></div>
+<div style="display:flex"><div><div id=b style="position:absolute;top:150px;left:5px;width:30px;height:20px"></div></div></div>`, nil)
+	b := boxesByID(doc)
+	if a := b["a"][len(b["a"])-1].box; a.Y != 10 || a.W != 30 {
+		t.Errorf("a at y=%v w=%v, want 10 and 30", a.Y, a.W)
+	}
+	if bb := b["b"][len(b["b"])-1].box; bb.Y != 150 || bb.X != 5 {
+		t.Errorf("b at %v,%v, want 5,150", bb.X, bb.Y)
+	}
+}
+
+// Line breaks have no width in intrinsic sizes, and lines holding only a
+// float are not pushed below it.
+func TestBreakIntrinsicWidthAndFloatOnlyLine(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0;font:20px monospace}</style>
+<div id=a style="float:left">aaaa<br>aa</div><div style="clear:both;width:0"><span> <div id=f style="float:left;width:50px;height:50px"></div> </span></div>`, nil)
+	b := boxesByID(doc)
+	a := b["a"][0].box
+	if a.W > 4*20*0.61 {
+		t.Errorf("float width %v includes the line break", a.W)
+	}
+	_ = b["f"]
+	var parent *layout.Box
+	doc.pages[0].Box.Descendants(func(x *layout.Box) {
+		if x.Kind == layout.KBlock && x.Style != nil && x.Style.Kw(css.PClear) == "both" {
+			parent = x
+		}
+	})
+	if parent == nil || parent.H != 0 {
+		t.Errorf("block with only a float has height %v, want 0", parent.H)
+	}
+}
+
+// Margins collapse through lines holding only floats, but not through
+// formatting contexts holding floats.
+func TestMarginsAndFloatOnlyContent(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0} body{margin:0} div{width:200px}</style>
+<div><span><div style="height:20px;margin-bottom:40px"></div></span><div style="float:left;width:80px;height:60px"></div><span><div id=b style="height:20px"></div></span></div>
+<div id=r style="display:flow-root"><div style="float:left;height:10px;width:50%"></div> <div style="float:left;height:10px;width:50%"></div></div><div id=n style="height:5px"></div>`, nil)
+	b := boxesByID(doc)
+	if bb := b["b"][0].box; bb.Y != 60 {
+		t.Errorf("second block at %v, want 60", bb.Y)
+	}
+	r, n := b["r"][0].box, b["n"][0].box
+	if r.H != 10 || n.Y != r.Y+10 {
+		t.Errorf("flow root height %v and next at %v; want 10 and %v", r.H, n.Y, r.Y+10)
 	}
 }

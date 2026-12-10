@@ -191,6 +191,9 @@ func (c *Context) inlineWidth(line *Box, minimum bool) float64 {
 				}
 				r := runes[j]
 				w := item.shaped.Pos[j+1] - item.shaped.Pos[j]
+				if r == '\n' || r == '\r' {
+					w = 0 // forced breaks have no width
+				}
 				if r == '\t' && !isCollapsibleSpace(item, r) {
 					w = tabWidth(item, cur, 0)
 				}

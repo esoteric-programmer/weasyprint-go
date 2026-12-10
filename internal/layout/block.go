@@ -218,15 +218,66 @@ func topMarginCollapses(b *Box) bool {
 func bottomMarginCollapses(b *Box) bool {
 	// A percentage height of an indefinite containing block behaves as
 	// auto (b.H is still NaN).
-	return b.BB == 0 && b.PB == 0 && (b.Style.IsAuto(css.PHeight) || (math.IsNaN(b.H) && isPercentStyle(b.Style, css.PHeight))) && !b.EstablishesBFC() && !b.flexItem()
+	return b.BB == 0 && b.PB == 0 && heightBehavesAsAuto(b) && !b.EstablishesBFC() && !b.flexItem()
+}
+
+// heightBehavesAsAuto reports whether the height of b behaves as auto for
+// margin collapsing: auto, a percentage of an indefinite height, or an
+// intrinsic size keyword (unless a max-height may clamp it, as browsers).
+func heightBehavesAsAuto(b *Box) bool {
+	if b.Style.IsAuto(css.PHeight) {
+		return true
+	}
+	if math.IsNaN(b.H) && isPercentStyle(b.Style, css.PHeight) {
+		return true
+	}
+	switch b.Style.Kw(css.PHeight) {
+	case "min-content", "max-content", "fit-content":
+		return b.Style.Kw(css.PMaxHeight) == "none"
+	}
+	return false
+}
+
+// isMonolithic reports whether a box cannot be fragmented (CSS
+// Fragmentation 3: scroll containers, and clipped boxes of a fixed height,
+// like WeasyPrint): its content overflows instead.
+func isMonolithic(b *Box) bool {
+	switch b.Style.Kw(css.POverflow) {
+	case "auto", "scroll":
+		return true
+	case "hidden":
+		return !b.Style.IsAuto(css.PHeight)
+	}
+	return false
 }
 
 func (b *Box) flexItem() bool { return b.IsFlexItem }
 
+// holdsFloat reports whether children (or their lines) hold a float.
+func holdsFloat(children []*Box) bool {
+	for _, ch := range children {
+		if ch.IsFloated() {
+			return true
+		}
+		if ch.Kind == KLine {
+			found := false
+			ch.Descendants(func(d *Box) {
+				if d.IsFloated() {
+					found = true
+				}
+			})
+			if found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func findLastInFlowChild(children []*Box) *Box {
 	for i := len(children) - 1; i >= 0; i-- {
 		ch := children[i]
-		if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder {
+		if ch.IsInNormalFlow() && !ch.IsAbsPlaceholder && !(ch.Kind == KLine && ch.H == 0 && isPhantomLine(ch)) {
 			return ch
 		}
 	}
@@ -497,10 +548,20 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 			stop, resume, nc = c.outOfFlowLayout(box, selfCB, index, child, &newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace)
 			_ = nc
 		} else if !stop && child.Kind == KLine {
-			before := len(newChildren)
+			before, posBefore := len(newChildren), posY
 			abort, stop, resume, posY = c.lineboxLayout(box, selfCB, index, child, &newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace, posY, childSkip, drawBottomDecoration)
 			drawBottomDecoration = drawBottomDecoration || resume == nil
-			if len(newChildren) > before {
+			phantom := true
+			for _, l := range newChildren[before:] {
+				if !(l.Kind == KLine && l.H == 0 && isPhantomLine(l)) {
+					phantom = false
+				}
+			}
+			if len(newChildren) > before && phantom && resume == nil && !abort {
+				// Lines holding only out-of-flow boxes: margins collapse
+				// through them.
+				posY = posBefore
+			} else if len(newChildren) > before {
 				// Margins do not collapse through lines (empty inline
 				// content makes no line).
 				adjoining = nil
@@ -602,7 +663,9 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		collapsed := collapseMargins(adjoining)
 		mnH, _ := minMaxHeight(box, cbi)
 		_, hasClearance := c.getClearance(box, collapsed)
-		if (math.IsNaN(box.H) || box.H == 0) && !hasClearance && mnH == 0 && box.BT == 0 && box.PT == 0 && box.BB == 0 && box.PB == 0 {
+		// (Formatting contexts holding floats contain them.)
+		if (math.IsNaN(box.H) || box.H == 0) && !hasClearance && mnH == 0 && box.BT == 0 && box.PT == 0 && box.BB == 0 && box.PB == 0 &&
+			!(box.EstablishesBFC() && holdsFloat(newChildren)) {
 			collapsingThrough = true
 		} else {
 			posY += collapsed
@@ -685,7 +748,7 @@ func (c *Context) outOfFlowLayout(box *Box, cbi cbInfo, index int, child *Box, n
 	if child.IsFloated() {
 		nc := c.floatLayout(child, box, cbi, abs, fixed, bottomSpace)
 		overflow := c.overflowsPage(bottomSpace, nc.Y+nc.MarginHeight())
-		if (pageIsEmpty && len(*newChildren) == 0) || !overflow {
+		if (pageIsEmpty && len(*newChildren) == 0) || !overflow || isMonolithic(box) {
 			nc.index = index
 			*newChildren = append(*newChildren, nc)
 			return false, nil, nc
@@ -942,7 +1005,7 @@ func (c *Context) inFlowLayout(box *Box, cbi cbInfo, index int, child *Box, newC
 			}
 			newY := nc.BorderBoxY() + nc.BorderHeight()
 			borderOverflow := c.overflowsPage(bs, newY)
-			canBreak := !emptyNoChildren
+			canBreak := !emptyNoChildren && !isMonolithic(box)
 			if canBreak && contentOverflow {
 				c.removePlaceholders([]*Box{nc}, abs, fixed)
 				nc = nil
