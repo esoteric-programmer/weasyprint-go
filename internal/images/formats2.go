@@ -1030,7 +1030,7 @@ func decodePSD(d []byte) (image.Image, error) {
 	}
 	need := map[int]int{0: 1, 1: 1, 2: 1, 3: 3, 4: 4, 7: 1, 8: 1, 9: 3}
 	nc, ok := need[mode]
-	if !ok || (bits != 8 && bits != 16 && !(bits == 1 && mode == 0)) || (bits == 1 && mode != 0) || channels < nc {
+	if !ok || (bits != 8 && bits != 16 && (bits != 1 || mode != 0)) || (bits == 1 && mode != 0) || channels < nc {
 		return nil, errors.New("unsupported PSD mode")
 	}
 	if mode == 3 && channels >= 4 {
@@ -1329,11 +1329,11 @@ func decodeFLI(d []byte) (image.Image, error) {
 			for l := 0; l < lines && k+2 <= len(c) && y < h; {
 				v := int(int16(le16(c, k)))
 				k += 2
-				switch {
-				case v&0xc000 == 0xc000:
+				switch v & 0xc000 {
+				case 0xc000:
 					y -= v
 					continue
-				case v&0xc000 == 0x8000:
+				case 0x8000:
 					if w > 0 {
 						idx[y*w+w-1] = byte(v)
 					}

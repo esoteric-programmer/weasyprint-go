@@ -73,7 +73,7 @@ func parseAxes(fvar []byte) (axes []Axis) {
 }
 
 func (st *varState) parse(f *Font) {
-	defer func() { recover() }()
+	defer func() { _ = recover() }()
 	fvar := f.tables["fvar"]
 	if len(fvar) < 16 {
 		return
@@ -438,8 +438,8 @@ func (f *Font) instantiate(coords []float64) (inst *Font, err error) {
 		if a < 0 {
 			a = 0
 		}
-		binary.Write(&mtx, binary.BigEndian, uint16(a))
-		binary.Write(&mtx, binary.BigEndian, int16(lsb[g]))
+		writeBE(&mtx, uint16(a))
+		writeBE(&mtx, int16(lsb[g]))
 	}
 	tables["hmtx"] = mtx.Bytes()
 	h := append([]byte(nil), hhea...)
@@ -869,11 +869,11 @@ func decodeSimple(g []byte) ([]point, []int, bool) {
 func encodeSimple(pts []point, ends []int) []byte {
 	var b bytes.Buffer
 	xMin, yMin, xMax, yMax := bboxOf(pts)
-	binary.Write(&b, binary.BigEndian, []int16{int16(len(ends)), int16(xMin), int16(yMin), int16(xMax), int16(yMax)})
+	writeBE(&b, []int16{int16(len(ends)), int16(xMin), int16(yMin), int16(xMax), int16(yMax)})
 	for _, e := range ends {
-		binary.Write(&b, binary.BigEndian, uint16(e))
+		writeBE(&b, uint16(e))
 	}
-	binary.Write(&b, binary.BigEndian, uint16(0))
+	writeBE(&b, uint16(0))
 	var flags, xs, ys []byte
 	px, py := 0, 0
 	for _, p := range pts {
@@ -1102,15 +1102,15 @@ func (f *Font) instanceGlyf(gv *gvarReader, phantomAdvances bool, adv []float64,
 func encodeComposite(comps []component, all []point) []byte {
 	var b bytes.Buffer
 	xMin, yMin, xMax, yMax := bboxOf(all)
-	binary.Write(&b, binary.BigEndian, []int16{-1, int16(xMin), int16(yMin), int16(xMax), int16(yMax)})
+	writeBE(&b, []int16{-1, int16(xMin), int16(yMin), int16(xMax), int16(yMax)})
 	for i, c := range comps {
 		fl := c.flags&^(0x100|0x20) | 1 // no instructions, word arguments
 		if i < len(comps)-1 {
 			fl |= 0x20
 		}
-		binary.Write(&b, binary.BigEndian, fl)
-		binary.Write(&b, binary.BigEndian, c.glyph)
-		binary.Write(&b, binary.BigEndian, []int16{int16(c.dx), int16(c.dy)})
+		writeBE(&b, fl)
+		writeBE(&b, c.glyph)
+		writeBE(&b, []int16{int16(c.dx), int16(c.dy)})
 		b.Write(c.transform)
 	}
 	for b.Len()%4 != 0 {

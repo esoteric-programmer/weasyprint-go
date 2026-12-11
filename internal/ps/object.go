@@ -70,7 +70,6 @@ func Name(s string) Object     { return Object{Kind: KName, Ref: s} }
 func XName(s string) Object    { return Object{Kind: KName, Ref: s, Exec: true} }
 func DictObj(d *Dict) Object   { return Object{Kind: KDict, Ref: d} }
 func internal(v any) Object    { return Object{Kind: KInternal, Ref: v} }
-func numObj(f float64) Object  { return Real(f) }
 func (o Object) IsNum() bool   { return o.Kind == KInt || o.Kind == KReal }
 func (o Object) BoolV() bool   { return o.Int != 0 }
 func (o Object) NameV() string { s, _ := o.Ref.(string); return s }

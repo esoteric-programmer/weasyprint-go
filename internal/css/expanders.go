@@ -548,11 +548,6 @@ func init() {
 	shorthand("bleed", []PropID{PBleedTop, PBleedRight, PBleedBottom, PBleedLeft}, expandFour([]PropID{PBleedTop, PBleedRight, PBleedBottom, PBleedLeft}, lengthKw(true, false, "auto")))
 }
 
-var fontSizeKeywords = map[string]bool{
-	"xx-small": true, "x-small": true, "small": true, "medium": true, "large": true,
-	"x-large": true, "xx-large": true, "xxx-large": true, "larger": true, "smaller": true,
-}
-
 func expandFont(ts []Token, ctx *ParseCtx) ([]PropValue, bool) {
 	if t, ok := single(ts); ok && t.Type == TIdent {
 		switch t.Value {
@@ -577,7 +572,7 @@ func expandFont(ts []Token, ctx *ParseCtx) ([]PropValue, bool) {
 			style = v
 		} else if t.Type == TIdent && t.Value == "small-caps" && variant == nil {
 			variant = Keyword("small-caps")
-		} else if v := parseFontWeight(one, ctx); v != nil && weight == nil && !(t.Type == TNumber && i+1 < len(ts) && ts[i+1].IsDelim("/")) {
+		} else if v := parseFontWeight(one, ctx); v != nil && weight == nil && (t.Type != TNumber || i+1 >= len(ts) || !ts[i+1].IsDelim("/")) {
 			weight = v
 		} else if v := Props[PFontStretch].Parse(one, ctx); v != nil && stretch == nil {
 			stretch = v

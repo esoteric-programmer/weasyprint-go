@@ -48,5 +48,7 @@ func TestPillowCompare(t *testing.T) {
 		}
 		fmt.Fprintf(&out, "%s %dx%d %s\n", name, im.Width, im.Height, hex.EncodeToString(h.Sum(nil)))
 	}
-	os.WriteFile(filepath.Join(dir, "go.txt"), []byte(out.String()), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "go.txt"), []byte(out.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

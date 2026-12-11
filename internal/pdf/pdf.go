@@ -216,8 +216,8 @@ func writeValue(w *bytes.Buffer, v any, level int) {
 		if v.Compress {
 			var buf bytes.Buffer
 			zw, _ := zlib.NewWriterLevel(&buf, level)
-			zw.Write(data)
-			zw.Close()
+			_, _ = zw.Write(data) // writes to a bytes.Buffer never fail
+			_ = zw.Close()
 			data = buf.Bytes()
 			if f, ok := dict["Filter"]; ok {
 				dict["Filter"] = Array{Name("FlateDecode"), f}
@@ -573,7 +573,7 @@ func (c *Content) ShowGlyphs(items []any) {
 		switch it := it.(type) {
 		case []byte:
 			c.WriteByte('<')
-			fmt.Fprintf(c, "%X", it)
+			_, _ = fmt.Fprintf(c, "%X", it)
 			c.WriteByte('>')
 		case float64:
 			c.WriteString(FormatNumber(it))

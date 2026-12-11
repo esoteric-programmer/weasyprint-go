@@ -167,11 +167,10 @@ type j2kStream struct {
 }
 
 type j2kTileData struct {
-	def    j2kDefaults
-	data   []byte
-	ppt    []byte
-	parts  int
-	hasCOD bool
+	def   j2kDefaults
+	data  []byte
+	ppt   []byte
+	parts int
 }
 
 func (s *j2kStream) parseCOx(b []byte, c *j2kCoding, scod int) error {

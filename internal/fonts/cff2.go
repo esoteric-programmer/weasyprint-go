@@ -2,7 +2,6 @@ package fonts
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"math"
 	"strconv"
@@ -461,12 +460,12 @@ func t2num(b *bytes.Buffer, v float64) {
 			b.WriteByte(byte(n % 256))
 		default:
 			b.WriteByte(28)
-			binary.Write(b, binary.BigEndian, int16(n))
+			writeBE(b, int16(n))
 		}
 		return
 	}
 	b.WriteByte(255)
-	binary.Write(b, binary.BigEndian, int32(math.Round(v*65536)))
+	writeBE(b, int32(math.Round(v*65536)))
 }
 
 // encodeT2 encodes a path as a Type 2 charstring with a width.
@@ -519,7 +518,7 @@ func encodeT2(width float64, ops []pathOp) []byte {
 // cffIndex encodes a CFF INDEX.
 func makeCFFIndex(items [][]byte) []byte {
 	var b bytes.Buffer
-	binary.Write(&b, binary.BigEndian, uint16(len(items)))
+	writeBE(&b, uint16(len(items)))
 	if len(items) == 0 {
 		return b.Bytes()
 	}
@@ -551,7 +550,7 @@ func makeCFFIndex(items [][]byte) []byte {
 
 func dictInt(b *bytes.Buffer, v int) {
 	b.WriteByte(29)
-	binary.Write(b, binary.BigEndian, int32(v))
+	writeBE(b, int32(v))
 }
 
 func dictReal(b *bytes.Buffer, v float64) {
@@ -662,17 +661,17 @@ func cff2ToCFF(f *Font, cff2 []byte, coords []float64, adv []float64) (out []byt
 	var charset bytes.Buffer
 	if n > 1 {
 		charset.WriteByte(2)
-		binary.Write(&charset, binary.BigEndian, uint16(1))
-		binary.Write(&charset, binary.BigEndian, uint16(n-2))
+		writeBE(&charset, uint16(1))
+		writeBE(&charset, uint16(n-2))
 	} else {
 		charset.WriteByte(0)
 	}
 	var fdSelect bytes.Buffer
 	fdSelect.WriteByte(3)
-	binary.Write(&fdSelect, binary.BigEndian, uint16(1))
-	binary.Write(&fdSelect, binary.BigEndian, uint16(0))
+	writeBE(&fdSelect, uint16(1))
+	writeBE(&fdSelect, uint16(0))
 	fdSelect.WriteByte(0)
-	binary.Write(&fdSelect, binary.BigEndian, uint16(n))
+	writeBE(&fdSelect, uint16(n))
 	csIndex := makeCFFIndex(charStrings)
 	// The Top DICT has a fixed size (5-byte integers).
 	topLen := len(makeCFFIndex([][]byte{build(0, 0, 0, 0)}))

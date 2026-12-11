@@ -107,7 +107,7 @@ func (fm *fontManager) writeFont(e *fontEntry, o fontOptions) {
 	sort.Ints(gids)
 	h := md5.New()
 	for _, g := range gids {
-		fmt.Fprintf(h, "%d,", g)
+		_, _ = fmt.Fprintf(h, "%d,", g) // hashes never fail
 	}
 	h.Write([]byte(f.PostScript))
 	sum := h.Sum(nil)

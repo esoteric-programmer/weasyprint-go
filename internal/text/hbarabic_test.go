@@ -22,10 +22,18 @@ func TestHarfBuzzArabic(t *testing.T) {
 		Text string
 	}
 	var ref [][][5]int
-	b, _ := os.ReadFile(casesPath)
-	json.Unmarshal(b, &cases)
-	b, _ = os.ReadFile(refPath)
-	json.Unmarshal(b, &ref)
+	for _, x := range []struct {
+		path string
+		v    any
+	}{{casesPath, &cases}, {refPath, &ref}} {
+		b, err := os.ReadFile(x.path)
+		if err == nil {
+			err = json.Unmarshal(b, x.v)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	bad := 0
 	for ci, c := range cases {
 		data, _ := os.ReadFile(c.Font)

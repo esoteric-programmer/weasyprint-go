@@ -502,9 +502,6 @@ func (p *parser) ensureHead() {
 	if p.head == nil {
 		p.head = &Node{Type: ElementNode, Tag: "head"}
 		p.html.InsertBefore(p.head, p.html.FirstChild)
-		if p.html.FirstChild != p.head {
-			// Keep head first among elements.
-		}
 	}
 }
 
@@ -756,7 +753,7 @@ func (p *parser) start(tok token) {
 			}
 		}
 		// In quirks mode, tables do not close paragraphs.
-		if !(tag == "table" && p.quirks()) {
+		if tag != "table" || !p.quirks() {
 			p.closeP()
 		}
 		if strings.HasPrefix(tag, "h") && len(tag) == 2 && tag[1] >= '1' && tag[1] <= '6' {
@@ -824,9 +821,7 @@ func (p *parser) start(tok token) {
 		tok.data = "img"
 		tag = "img"
 	}
-	if headElements[tag] && tag != "noscript" {
-		// Allowed in body too.
-	}
+	// Head elements (but noscript) are allowed in the body too.
 	n := p.newElement(tok)
 	p.push(n)
 	if voidElements[tag] {
@@ -899,7 +894,7 @@ func (p *parser) end(tok token) {
 			p.popTo(i)
 			return
 		}
-		if scopeBoundaries[t] && !(tag == "table" || tag == "td" || tag == "th" || tag == "caption") {
+		if scopeBoundaries[t] && (tag != "table" && tag != "td" && tag != "th" && tag != "caption") {
 			return
 		}
 		if (t == "table") && tag != "table" {

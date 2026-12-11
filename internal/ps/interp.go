@@ -47,16 +47,14 @@ type Interp struct {
 	gstack []*GState
 	saves  int
 
-	list   *List
-	steps  int
-	depth  int
-	start  time.Time
-	nextID int
+	list  *List
+	steps int
+	depth int
+	start time.Time
 	// fonts caches the decoded fonts by font dictionary.
 	fonts map[*Dict]*fontInfo
 	// cacheDevice is set while a Type 3 glyph is built.
 	building []*buildState
-	errs     int
 }
 
 func (in *Interp) warn(f string, a ...any) {

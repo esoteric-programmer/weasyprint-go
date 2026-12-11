@@ -321,10 +321,10 @@ func (b *t1Block) decodeSign(x, y int) {
 	v := b.signContrib(x, y-1, false) + b.signContrib(x, y+1, causal)
 	h, v = max(-1, min(1, h)), max(-1, min(1, v))
 	var ctx, xor int
-	switch {
-	case h == 1:
+	switch h {
+	case 1:
 		ctx = 12 + v
-	case h == 0:
+	case 0:
 		switch v {
 		case 1:
 			ctx = 10

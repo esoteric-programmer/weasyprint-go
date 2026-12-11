@@ -505,15 +505,15 @@ func decodeWOFF(d []byte) ([]byte, error) {
 	}
 	var out bytes.Buffer
 	out.Write(flavor)
-	binary.Write(&out, binary.BigEndian, uint16(n))
+	writeBE(&out, uint16(n))
 	es, lg := 1, 0
 	for es*2 <= n {
 		es *= 2
 		lg++
 	}
-	binary.Write(&out, binary.BigEndian, uint16(es*16))
-	binary.Write(&out, binary.BigEndian, uint16(lg))
-	binary.Write(&out, binary.BigEndian, uint16(n*16-es*16))
+	writeBE(&out, uint16(es*16))
+	writeBE(&out, uint16(lg))
+	writeBE(&out, uint16(n*16-es*16))
 	offset := 12 + 16*n
 	var datas [][]byte
 	for _, e := range entries {
@@ -536,9 +536,9 @@ func decodeWOFF(d []byte) ([]byte, error) {
 	}
 	for i, e := range entries {
 		out.Write(e.tag)
-		binary.Write(&out, binary.BigEndian, e.checksum)
-		binary.Write(&out, binary.BigEndian, uint32(offset))
-		binary.Write(&out, binary.BigEndian, uint32(len(datas[i])))
+		writeBE(&out, e.checksum)
+		writeBE(&out, uint32(offset))
+		writeBE(&out, uint32(len(datas[i])))
 		offset += (len(datas[i]) + 3) &^ 3
 	}
 	for _, b := range datas {
@@ -549,3 +549,6 @@ func decodeWOFF(d []byte) ([]byte, error) {
 	}
 	return out.Bytes(), nil
 }
+
+// writeBE writes v big-endian to a buffer (writes to buffers never fail).
+func writeBE(b *bytes.Buffer, v any) { _ = binary.Write(b, binary.BigEndian, v) }

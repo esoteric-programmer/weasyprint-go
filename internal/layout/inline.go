@@ -810,9 +810,6 @@ func (it *lineIterator) breakLine(start linePos, x, maxX, y float64, placed map[
 					xContent = x
 					trailing = 0
 				}
-				if last != nil && last.hyphen && x > maxX+1e-6 {
-					// nothing
-				}
 			}
 			if n := len(runes); n > 0 && item.breaks[n] == text.BreakMandatory && hasContent && runes[n-1] == '\n' {
 				return linePos{p.item + 1, 0}, true, waiting, false

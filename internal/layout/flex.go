@@ -141,7 +141,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		}
 		basis := math.NaN()
 		if l, ok := s.Get(css.PFlexBasis).(css.Length); ok {
-			if !(l.IsPercent() && column && !mainDefinite) {
+			if !l.IsPercent() || !column || mainDefinite {
 				ref := box.W
 				if column {
 					ref = specH
@@ -420,11 +420,11 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 
 	// Positioning.
 	cx, cy := box.ContentX(), box.ContentY()
-	crossPos := crossStart
 	lineOrder := make([]int, len(lines))
 	if resume != nil || skip != nil {
 		crossStart, crossBetween = 0, 0
 	}
+	crossPos := crossStart
 	for i := range lineOrder {
 		lineOrder[i] = i
 	}
@@ -679,11 +679,9 @@ func (c *Context) flexColumnPaged(box *Box, bottomSpace float64, skip Skip, cb *
 		return blockResult{}
 	}
 	top := full.ContentY()
-	var items, others []*Box
+	var items []*Box
 	for _, ch := range full.Children {
-		if ch.IsAbsPlaceholder || ch.IsAbsolutelyPositioned() {
-			others = append(others, ch)
-		} else {
+		if !ch.IsAbsPlaceholder && !ch.IsAbsolutelyPositioned() {
 			items = append(items, ch)
 		}
 	}

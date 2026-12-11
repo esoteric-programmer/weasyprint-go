@@ -413,11 +413,11 @@ func (t *tokenizer) readURL() Token {
 	var b strings.Builder
 	for t.pos < len(t.s) {
 		c := t.s[t.pos]
-		switch {
-		case c == ')':
+		switch c {
+		case ')':
 			t.pos++
 			return Token{Type: TURL, Value: b.String()}
-		case c == ' ' || c == '\n' || c == '\t':
+		case ' ', '\n', '\t':
 			for t.pos < len(t.s) && (t.s[t.pos] == ' ' || t.s[t.pos] == '\n' || t.s[t.pos] == '\t') {
 				t.pos++
 			}
@@ -427,10 +427,10 @@ func (t *tokenizer) readURL() Token {
 			}
 			t.skipBadURL()
 			return Token{Type: TBadURL}
-		case c == '"' || c == '\'' || c == '(':
+		case '"', '\'', '(':
 			t.skipBadURL()
 			return Token{Type: TBadURL}
-		case c == '\\':
+		case '\\':
 			if t.validEscape(0) {
 				t.pos++
 				b.WriteRune(t.readEscape())

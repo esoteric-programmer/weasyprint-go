@@ -39,7 +39,9 @@ func photoPNG(seed int64, w, h int) []byte {
 		}
 	}
 	var b bytes.Buffer
-	png.Encode(&b, img)
+	if err := png.Encode(&b, img); err != nil {
+		panic(err)
+	}
 	return b.Bytes()
 }
 
@@ -63,7 +65,9 @@ func chartPNG(seed int64, w, h int) []byte {
 		}
 	}
 	var b bytes.Buffer
-	png.Encode(&b, img)
+	if err := png.Encode(&b, img); err != nil {
+		panic(err)
+	}
 	return b.Bytes()
 }
 
@@ -177,7 +181,7 @@ func TestCompressionLevel(t *testing.T) {
 		}
 		size[l] = b.Len()
 	}
-	if size[0] != size[5] || !(size[1] > size[5] && size[5] > size[9]) {
+	if size[0] != size[5] || (size[1] <= size[5] || size[5] <= size[9]) {
 		t.Errorf("sizes by level: %v", size)
 	}
 	for _, l := range []int{-1, 10} {

@@ -670,9 +670,10 @@ func parseFontFace(content []Token, baseURL string) *FontFaceRule {
 					args := RemoveWS(part[0].Children)
 					var names []string
 					for _, a := range args {
-						if a.Type == TString {
+						switch a.Type {
+						case TString:
 							names = append(names, a.Value)
-						} else if a.Type == TIdent {
+						case TIdent:
 							names = append(names, a.Raw)
 						}
 					}
@@ -913,7 +914,7 @@ func DeclsFromString(src, baseURL string) []Decl {
 func parseColorProfile(r Rule, baseURL string, env *Env) *ColorProfileRule {
 	prelude := RemoveWS(r.Prelude)
 	if len(prelude) != 1 || prelude[0].Type != TIdent ||
-		!(strings.HasPrefix(prelude[0].Value, "--") || prelude[0].Value == "device-cmyk") {
+		(!strings.HasPrefix(prelude[0].Value, "--") && prelude[0].Value != "device-cmyk") {
 		env.warn("Invalid color profile name, the whole @color-profile rule was ignored")
 		return nil
 	}

@@ -141,7 +141,7 @@ func (r *Renderer) rdfMetadata(family string, part int, conformance string) stri
 	if part != 0 {
 		ns := "pdf" + family + "id"
 		var attrs []attr
-		if !(family == "x" && part >= 4) {
+		if family != "x" || part < 4 {
 			attrs = append(attrs, attr{ns + ":part", strconv.Itoa(part)})
 		}
 		children := ""

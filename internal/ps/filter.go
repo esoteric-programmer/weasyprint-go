@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
-	"errors"
 	"image"
 	"image/jpeg"
 	"io"
@@ -41,7 +40,7 @@ func (r *a85Reader) fill() {
 		}
 		r.started = true
 		if c == '~' {
-			r.src.ReadByte()
+			_, _ = r.src.ReadByte()
 			r.done = true
 			break
 		}
@@ -345,11 +344,11 @@ func (r *procReader) Read(p []byte) (int, error) {
 
 // predictorReader undoes PNG and TIFF predictors.
 type predictorReader struct {
-	src            io.Reader
-	pred, colors   int
-	bpc, cols      int
-	row, prev, out []byte
-	done           bool
+	src          io.Reader
+	pred, colors int
+	bpc, cols    int
+	prev, out    []byte
+	done         bool
 }
 
 func newPredictor(src io.Reader, parms *Dict) io.Reader {
@@ -449,8 +448,6 @@ type dctData struct {
 	w, h, comp int
 }
 
-var errNotJPEG = errors.New("ps: bad DCT data")
-
 // readJPEG reads a JPEG stream up to its EOI marker.
 func readJPEG(src io.ByteReader) []byte {
 	var b []byte
@@ -464,7 +461,7 @@ func readJPEG(src io.ByteReader) []byte {
 		if prevFF && c == 0xD9 {
 			return b
 		}
-		if prevFF && c >= 0xC0 && c != 0xD0 && !(c >= 0xD0 && c <= 0xD7) && c != 0xD8 && c != 0xFF && c != 0x01 {
+		if prevFF && c >= 0xC0 && c != 0xD0 && (c < 0xD0 || c > 0xD7) && c != 0xD8 && c != 0xFF && c != 0x01 {
 			// A marker segment with a length: copy it whole (it may
 			// contain FF D9 bytes, e.g. in thumbnails).
 			hi, err1 := src.ReadByte()
@@ -482,9 +479,6 @@ func readJPEG(src io.ByteReader) []byte {
 				b = append(b, d)
 			}
 			prevFF = false
-			if c == 0xDA {
-				// Entropy-coded data follows: scan for markers.
-			}
 			continue
 		}
 		prevFF = c == 0xFF
@@ -623,11 +617,11 @@ func skipEODMarker(src io.ByteReader, marker string) {
 			continue
 		}
 		if c != marker[0] {
-			u.UnreadByte()
+			_ = u.UnreadByte()
 			return
 		}
 		for i := 1; i < len(marker); i++ {
-			src.ReadByte()
+			_, _ = src.ReadByte()
 		}
 		return
 	}
@@ -644,23 +638,6 @@ func (r *a85Reader) skipEOD() {
 	if !r.done && len(r.out) == 0 {
 		skipEODMarker(r.src, "~>")
 		r.done = true
-	}
-}
-
-type oneByte struct {
-	r   io.Reader
-	buf [1]byte
-}
-
-func (o *oneByte) ReadByte() (byte, error) {
-	for {
-		n, err := o.r.Read(o.buf[:])
-		if n == 1 {
-			return o.buf[0], nil
-		}
-		if err != nil {
-			return 0, err
-		}
 	}
 }
 

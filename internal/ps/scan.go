@@ -50,7 +50,7 @@ func (in *Interp) tokenFrom(f *File, c byte) (Object, error) {
 			if c2 == '~' {
 				return String(readASCII85(f)), nil
 			}
-			f.UnreadByte()
+			_ = f.UnreadByte()
 		}
 		return String(readHexString(f)), nil
 	case '>':
@@ -59,7 +59,7 @@ func (in *Interp) tokenFrom(f *File, c byte) (Object, error) {
 			return XName(">>"), nil
 		}
 		if err == nil {
-			f.UnreadByte()
+			_ = f.UnreadByte()
 		}
 		panic(psError{"syntaxerror", ">"})
 	case '[', ']':
@@ -88,7 +88,7 @@ func (in *Interp) tokenFrom(f *File, c byte) (Object, error) {
 			if c2 == '/' {
 				immediate = true
 			} else {
-				f.UnreadByte()
+				_ = f.UnreadByte()
 			}
 		}
 		name := readRegular(f, 0)
@@ -123,7 +123,7 @@ func readRegular(f *File, first byte) string {
 		if isSpace(c) {
 			if c == '\r' {
 				if c2, err := f.ReadByte(); err == nil && c2 != '\n' {
-					f.UnreadByte()
+					_ = f.UnreadByte()
 				}
 			}
 			if c == '\n' || c == '\r' {
@@ -132,7 +132,7 @@ func readRegular(f *File, first byte) string {
 			break
 		}
 		if isDelim(c) {
-			f.UnreadByte()
+			_ = f.UnreadByte()
 			break
 		}
 		b = append(b, c)
@@ -145,7 +145,7 @@ func parseNumber(s string) (Object, bool) {
 		return null, false
 	}
 	c := s[0]
-	if !(c >= '0' && c <= '9' || c == '-' || c == '+' || c == '.') {
+	if (c < '0' || c > '9') && c != '-' && c != '+' && c != '.' {
 		return null, false
 	}
 	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
@@ -198,7 +198,7 @@ func readString(f *File) []byte {
 		case '\r':
 			// CR and CR LF are newlines.
 			if c2, err := f.ReadByte(); err == nil && c2 != '\n' {
-				f.UnreadByte()
+				_ = f.UnreadByte()
 			}
 			c = '\n'
 		case '\\':
@@ -219,7 +219,7 @@ func readString(f *File) []byte {
 				c = '\f'
 			case '\r':
 				if c3, err := f.ReadByte(); err == nil && c3 != '\n' {
-					f.UnreadByte()
+					_ = f.UnreadByte()
 				}
 				continue
 			case '\n':
@@ -233,7 +233,7 @@ func readString(f *File) []byte {
 							break
 						}
 						if c3 < '0' || c3 > '7' {
-							f.UnreadByte()
+							_ = f.UnreadByte()
 							break
 						}
 						v = v*8 + int(c3-'0')
@@ -281,7 +281,7 @@ func readASCII85(f *File) []byte {
 			break
 		}
 		if c == '~' {
-			f.ReadByte() // '>'
+			_, _ = f.ReadByte() // '>'
 			break
 		}
 		raw = append(raw, c)

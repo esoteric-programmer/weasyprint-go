@@ -45,7 +45,7 @@ func TestDecodeFormats(t *testing.T) {
 			t.Fatal(err)
 		}
 		img, _, err := image.Decode(f)
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			t.Errorf("%s: %v", c.file, err)
 			continue
@@ -71,8 +71,8 @@ func TestDecodeFormats(t *testing.T) {
 func TestSVGZ(t *testing.T) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	zw.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>`))
-	zw.Close()
+	_, _ = zw.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10"/></svg>`))
+	_ = zw.Close()
 	im, err := Decode(buf.Bytes(), "image/svg+xml", "a.svgz")
 	if err != nil || im.SVG == nil {
 		t.Fatalf("SVGZ not decoded: %v", err)

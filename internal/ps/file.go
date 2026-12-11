@@ -127,11 +127,9 @@ func (f *File) Close() {
 
 // eexecReader decrypts eexec-encrypted data (binary or hexadecimal).
 type eexecReader struct {
-	src  *File
-	r    uint16
-	hex  bool
-	err  error
-	init bool
+	src *File
+	r   uint16
+	hex bool
 }
 
 func newEexec(src *File) *eexecReader {
@@ -164,7 +162,7 @@ func newEexec(src *File) *eexecReader {
 		e.dec(b0)
 		e.dec(b1)
 		for i := 0; i < 2; i++ {
-			e.readByte()
+			_, _ = e.readByte()
 		}
 	} else {
 		for _, c := range head[:n] {

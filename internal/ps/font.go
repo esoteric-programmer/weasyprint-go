@@ -40,7 +40,6 @@ type fontInfo struct {
 	// CIDFontType 2
 	cidMap    Object
 	gdBytes   int
-	cidOffset int
 	glyphs    map[string]*glyph
 	gidGlyphs map[int]*glyph
 }
@@ -721,9 +720,8 @@ func (in *Interp) makeFont(f *Dict, m Matrix) *Dict {
 	if v, ok := f.GetS("FID"); ok {
 		c.PutS("FID", v)
 	}
-	if v, ok := c.GetS("FontType"); ok && intOf(v) == 0 {
-		// Composite fonts: the descendants get the matrix at show time.
-	}
+	// Composite fonts (FontType 0): the descendants get the matrix at show
+	// time.
 	return c
 }
 

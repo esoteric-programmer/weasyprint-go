@@ -648,6 +648,7 @@ reproduced:
 
 ```sh
 go test ./...
+go vet ./... && golangci-lint run ./...    # both pass with their default checks
 go test -run '^$' -bench . -benchtime 3x   # speed of images and line breaking
 go test -race -run 'Prefetch|Deterministic|Concurrent' . ./internal/images ./internal/otl
 WEASYPRINT_GO_DEBUG=1 weasyprint doc.html out.pdf   # dump the laid-out box tree

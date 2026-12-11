@@ -376,7 +376,6 @@ func decodeRules(data []byte) (string, bool, error) {
 	case strings.HasPrefix(enc, "iso8859-") || strings.HasPrefix(enc, "iso-8859-") ||
 		strings.HasPrefix(enc, "microsoft-cp") || strings.HasPrefix(enc, "cp12") ||
 		strings.HasPrefix(enc, "koi8") || enc == "tis-620":
-		hunspell = true
 		name := enc
 		name = strings.Replace(name, "iso-8859-", "iso8859-", 1)
 		name = strings.Replace(name, "microsoft-", "", 1)

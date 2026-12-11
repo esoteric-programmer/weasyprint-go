@@ -478,14 +478,13 @@ func distributeColumns(width float64, mins, maxs, pcts []float64) []float64 {
 		}
 	}
 	if hasPct {
-		rest := width
 		for i := range out {
 			if pcts[i] > 0 {
 				out[i] = math.Max(mins[i], pcts[i]*width/100)
 				pctUsed += out[i]
 			}
 		}
-		rest = width - pctUsed
+		rest := width - pctUsed
 		var amins, amaxs []float64
 		var idx []int
 		for i := range out {
@@ -713,7 +712,7 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 		nt.PB, nt.BB = 0, 0
 	}
 	contentH := posY - nt.ContentY()
-	if h, ok := lengthOrAuto(table.Style, css.PHeight, cbi.H); ok && !(cbi.HAuto && isPercentStyle(table.Style, css.PHeight)) {
+	if h, ok := lengthOrAuto(table.Style, css.PHeight, cbi.H); ok && (!cbi.HAuto || !isPercentStyle(table.Style, css.PHeight)) {
 		h -= boxSizingHeight(nt)
 		contentH = math.Max(contentH, h)
 	}
@@ -849,10 +848,6 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 						heights[ri] += cl.BorderHeight() - sum
 					}
 				}
-			}
-		}
-		for _, cl := range cells {
-			if cl.Rowspan > 1 && cl.Rowspan == 1+0 {
 			}
 		}
 		rowH = heights[ri]
@@ -1062,7 +1057,7 @@ func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, sk
 	c.createBFC()
 	// (Like WeasyPrint, the content of cells split below other rows is
 	// not forced on the page: the cell is empty when nothing fits.)
-	res := c.blockContainerLayout(nc, bs, skip, !(constrained && c.cellPageNotEmpty), abs, fixed, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
+	res := c.blockContainerLayout(nc, bs, skip, !constrained || !c.cellPageNotEmpty, abs, fixed, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
 	c.finishBFC(res.box)
 	c.restoreBottom(saved)
 	out := res.box

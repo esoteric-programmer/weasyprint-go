@@ -56,7 +56,7 @@ func cachedScan(dirs []string, index func(path string) []*FaceInfo) []*FaceInfo 
 				}
 				continue
 			}
-			filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil
 				}
@@ -113,7 +113,7 @@ func loadCoverage(fi *FaceInfo) []runeRange {
 			if n, _ := fh.ReadAt(data, int64(fi.cmapOff)); n == fi.cmapLen {
 				cov = cmapRanges(data)
 			}
-			fh.Close()
+			_ = fh.Close()
 		}
 	}
 	scanCache.Lock()

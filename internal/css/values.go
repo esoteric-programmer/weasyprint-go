@@ -811,9 +811,10 @@ func parseCalc(t Token) *calcNode {
 			args = append(args, n)
 		}
 		op := byte('m')
-		if t.Value == "max" {
+		switch t.Value {
+		case "max":
 			op = 'M'
-		} else if t.Value == "clamp" {
+		case "clamp":
 			op = 'c'
 			if len(args) != 3 {
 				return nil
@@ -861,7 +862,7 @@ func parseCalcProduct(ts []Token) *calcNode {
 		return nil
 	}
 	for i := 1; i+1 < len(ts); i += 2 {
-		if !(ts[i].IsDelim("*") || ts[i].IsDelim("/")) {
+		if !ts[i].IsDelim("*") && !ts[i].IsDelim("/") {
 			return nil
 		}
 		r := parseCalcValue(ts[i+1])

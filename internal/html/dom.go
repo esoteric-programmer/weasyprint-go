@@ -160,9 +160,10 @@ func (n *Node) TextContent() string {
 	var walk func(*Node)
 	walk = func(x *Node) {
 		for c := x.FirstChild; c != nil; c = c.NextSibling {
-			if c.Type == TextNode {
+			switch c.Type {
+			case TextNode:
 				b.WriteString(c.Data)
-			} else if c.Type == ElementNode {
+			case ElementNode:
 				walk(c)
 			}
 		}

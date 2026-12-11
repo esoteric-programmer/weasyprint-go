@@ -20,7 +20,7 @@ func TestDictionaryCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var b strings.Builder
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)

@@ -297,14 +297,6 @@ func collapseLineSpaces(line *Box) {
 
 // ---------------------------------------------------------------- tables
 
-func isProperTableChild(c *Box) bool {
-	switch c.Kind {
-	case KRowGroup, KRow, KColGroup, KCol, KCaption, KCell:
-		return true
-	}
-	return false
-}
-
 func (b *Builder) anon(parent *Box, display string, kind Kind, children []*Box) *Box {
 	st := b.R.AnonymousStyleWith(parent.Style, map[css.PropID]css.Value{css.PDisplay: css.Keyword(display)})
 	box := &Box{Kind: kind, Style: st, Element: parent.Element, Anonymous: true, Children: children}

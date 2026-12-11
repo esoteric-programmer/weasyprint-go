@@ -404,9 +404,7 @@ func (c *Context) spanningColumnsLayout(box *Box, bottomSpace float64, skip Skip
 			}
 			break
 		}
-		for _, col := range res.box.Children {
-			children = append(children, col)
-		}
+		children = append(children, res.box.Children...)
 		y += res.box.H
 		pageIsEmpty = false
 		if res.resume != nil {

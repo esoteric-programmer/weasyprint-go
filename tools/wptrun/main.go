@@ -310,9 +310,9 @@ func startWorker(eng *engine, script string) (*worker, error) {
 }
 
 func (w *worker) stop() {
-	w.in.Close()
-	w.cmd.Process.Kill()
-	w.cmd.Wait()
+	_ = w.in.Close()
+	_ = w.cmd.Process.Kill()
+	_ = w.cmd.Wait()
 }
 
 // renderWorker renders a page with a worker of the pool; a worker that
@@ -322,7 +322,7 @@ func (r *renderer) renderWorker(url, media, ss, pdf string) (status, detail stri
 	req, _ := json.Marshal(map[string]string{"url": url, "media": media, "stylesheet": ss, "output": pdf})
 	answer := make(chan string, 1)
 	go func() {
-		w.in.Write(append(req, '\n'))
+		_, _ = w.in.Write(append(req, '\n'))
 		line, _ := w.out.ReadString('\n')
 		answer <- line
 	}()
@@ -423,7 +423,7 @@ func (r *renderer) done(p string, print bool) {
 func (r *renderer) renderNow(p string, print bool) pages {
 	id := r.n.Add(1)
 	pdf := filepath.Join(r.tmp, fmt.Sprintf("%d.pdf", id))
-	defer os.Remove(pdf)
+	defer func() { _ = os.Remove(pdf) }()
 	media, ss := "screen", r.screenSS
 	if print {
 		media, ss = "print", r.printSS
@@ -488,7 +488,7 @@ func rasterize(pdf, tmp string, id int64) ([]*image.RGBA, error) {
 	var imgs []*image.RGBA
 	for _, f := range files {
 		img, err := readPPM(f)
-		os.Remove(f)
+		_ = os.Remove(f)
 		if err != nil {
 			return nil, err
 		}
@@ -684,8 +684,8 @@ func saveDiff(dir, p string, a, b []*image.RGBA) {
 	if err != nil {
 		return
 	}
-	png.Encode(f, out)
-	f.Close()
+	_ = png.Encode(f, out)
+	_ = f.Close()
 }
 
 // ---------------------------------------------------------------- expectations
@@ -695,7 +695,7 @@ func readResults(name string) (map[string]result, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	out := map[string]result{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
@@ -760,7 +760,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 
 	eng := engine{name: *engineName, timeout: *timeout, memKB: *memMB * 1024}
 	switch {
@@ -801,7 +801,7 @@ func main() {
 			continue
 		}
 		start := filepath.Join(root, filepath.FromSlash(d))
-		filepath.WalkDir(start, func(p string, e fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(start, func(p string, e fs.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return nil
 			}
@@ -831,17 +831,25 @@ func main() {
 		fatal(err)
 	}
 	srv := &http.Server{Handler: fileServer(root, *xhtmlMode == "html")}
-	go srv.Serve(ln)
-	defer srv.Close()
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
 
 	screenSS := filepath.Join(tmp, "screen.css")
 	printSS := filepath.Join(tmp, "print.css")
-	os.WriteFile(screenSS, []byte("@page { size: 800px 600px; margin: 0 }\n"), 0o644)
-	os.WriteFile(printSS, []byte("@page { size: 5in 3in; margin: 0.5in }\n"), 0o644)
+	for path, css := range map[string]string{
+		screenSS: "@page { size: 800px 600px; margin: 0 }\n",
+		printSS:  "@page { size: 5in 3in; margin: 0.5in }\n",
+	} {
+		if err := os.WriteFile(path, []byte(css), 0o644); err != nil {
+			fatal(err)
+		}
+	}
 	r := &renderer{eng: eng, baseURL: "http://" + ln.Addr().String() + "/", tmp: tmp,
 		screenSS: screenSS, printSS: printSS, cache: map[string]*cacheEntry{}}
 	if *saveDir != "" {
-		os.MkdirAll(*saveDir, 0o755)
+		if err := os.MkdirAll(*saveDir, 0o755); err != nil {
+			fatal(err)
+		}
 	}
 	for _, t := range tests {
 		if t.skip == "" {
@@ -925,7 +933,7 @@ func fileServer(root string, convert bool) http.Handler {
 				}
 				if out, err := xhtmlToHTML(data); err == nil {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
-					w.Write(out)
+					_, _ = w.Write(out)
 					return
 				}
 				// Not well-formed or another charset: unchanged.

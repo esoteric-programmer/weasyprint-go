@@ -866,7 +866,7 @@ func (s *shaper) positionMark(be *extents, g *Glyph) {
 // fractions marks the digits around fraction slashes for the numr, frac
 // and dnom features (HarfBuzz's automatic fractions).
 func (s *shaper) fractions() {
-	if !s.found["frac"] && !(s.found["numr"] && s.found["dnom"]) {
+	if !s.found["frac"] && (!s.found["numr"] || !s.found["dnom"]) {
 		return
 	}
 	isDigit := func(i int) bool { return unicode.IsDigit(s.buf[i].cp) }
@@ -992,9 +992,10 @@ func (s *shaper) compose(a, b rune) (rune, bool) {
 			return 0xfb1d, true
 		}
 	case 0x05b7:
-		if a == 0x05f2 {
+		switch a {
+		case 0x05f2:
 			return 0xfb1f, true
-		} else if a == 0x05d0 {
+		case 0x05d0:
 			return 0xfb2e, true
 		}
 	case 0x05b8:
@@ -1024,15 +1025,17 @@ func (s *shaper) compose(a, b rune) (rune, bool) {
 			return 0xfb4e, true
 		}
 	case 0x05c1:
-		if a == 0x05e9 {
+		switch a {
+		case 0x05e9:
 			return 0xfb2a, true
-		} else if a == 0xfb49 {
+		case 0xfb49:
 			return 0xfb2c, true
 		}
 	case 0x05c2:
-		if a == 0x05e9 {
+		switch a {
+		case 0x05e9:
 			return 0xfb2b, true
-		} else if a == 0xfb49 {
+		case 0xfb49:
 			return 0xfb2d, true
 		}
 	}

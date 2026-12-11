@@ -194,7 +194,7 @@ func parseColor4Function(t Token) (Value, bool, bool) {
 		ts := RemoveWS(t.Children)
 		var args []Token
 		alpha := 1.0
-		ok := true
+		var ok bool
 		if len(ts) == 7 && ts[1].Type == TComma && ts[3].Type == TComma && ts[5].Type == TComma {
 			// Legacy syntax: numbers only.
 			args = []Token{ts[0], ts[2], ts[4], ts[6]}
@@ -266,7 +266,7 @@ func labToXYZ(l, a, b float64, d [3]float64) [3]float64 {
 	}
 	y := l / labKappa
 	if l > labKappa*labEpsilon {
-		y = math.Pow((l+16)/116, 3)
+		y = f1 * f1 * f1
 	}
 	z := (116*f2 - 16) / labKappa
 	if f2*f2*f2 > labEpsilon {

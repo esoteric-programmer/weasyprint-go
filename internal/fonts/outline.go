@@ -539,7 +539,7 @@ func (f *Font) KernTable(left, right uint16) int {
 
 func parseKernTable(k []byte) (m map[uint32]int16) {
 	m = map[uint32]int16{}
-	defer func() { recover() }()
+	defer func() { _ = recover() }()
 	if len(k) < 4 || u16(k, 0) != 0 {
 		return m
 	}

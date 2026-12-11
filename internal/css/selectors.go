@@ -53,7 +53,6 @@ type pseudoSel struct {
 	a, b int         // for nth-*
 	list []*Selector // for :not(), :is(), :where(), :has(), nth-child(of S)
 	arg  string      // for :lang()
-	rel  []byte      // leading combinators for :has() relative selectors
 }
 
 type selParser struct {
@@ -257,18 +256,20 @@ func (p *selParser) parseCompound() (*Compound, string, bool) {
 				if n == nil {
 					return nil, "", false
 				}
-				if n.Type == TIdent {
+				switch n.Type {
+				case TIdent:
 					pseudoElement = n.Value
 					p.pos++
-				} else if n.Type == TFunction {
+				case TFunction:
 					// ::footnote-call() etc are not supported.
 					return nil, "", false
-				} else {
+				default:
 					return nil, "", false
 				}
 				return c, pseudoElement, true
 			}
-			if n.Type == TIdent {
+			switch n.Type {
+			case TIdent:
 				if legacyPseudoElements[n.Value] {
 					p.pos++
 					return c, n.Value, true
@@ -278,14 +279,14 @@ func (p *selParser) parseCompound() (*Compound, string, bool) {
 				}
 				c.Pseudos = append(c.Pseudos, pseudoSel{name: n.Value})
 				p.pos++
-			} else if n.Type == TFunction {
+			case TFunction:
 				ps, ok := parseFunctionalPseudo(*n)
 				if !ok {
 					return nil, "", false
 				}
 				c.Pseudos = append(c.Pseudos, ps)
 				p.pos++
-			} else {
+			default:
 				return nil, "", false
 			}
 		default:
@@ -392,11 +393,12 @@ func parseFunctionalPseudo(t Token) (pseudoSel, bool) {
 		if len(args) == 0 {
 			return ps, false
 		}
-		if args[0].Type == TIdent {
+		switch args[0].Type {
+		case TIdent:
 			ps.arg = strings.ToLower(args[0].Raw)
-		} else if args[0].Type == TString {
+		case TString:
 			ps.arg = strings.ToLower(args[0].Value)
-		} else {
+		default:
 			return ps, false
 		}
 		return ps, true

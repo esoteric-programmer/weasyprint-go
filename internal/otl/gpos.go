@@ -180,7 +180,7 @@ func (s *shaper) markAttach(d data, l *lookup, m *matcher, so, i int) (int, bool
 				continue
 			}
 			// Only the first glyph of a multiple substitution takes marks.
-			if gk.multiplied && gk.ligComp != 0 && !(k > 0 && s.buf[k-1].props&propMark != 0) {
+			if gk.multiplied && gk.ligComp != 0 && (k <= 0 || s.buf[k-1].props&propMark == 0) {
 				if d.coverage(so+int(d.u16(so+4)), gk.ID) < 0 {
 					continue
 				}

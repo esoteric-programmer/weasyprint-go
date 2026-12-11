@@ -306,7 +306,7 @@ func (cv *canvas) drawImageLayer(im css.Value, origin, clip rect, rep css.Repeat
 	if rep[0] == "round" {
 		n := math.Max(1, math.Round(origin.w/w))
 		nw := origin.w / n
-		if !(size.H != nil && isLen(size.H)) && rep[1] != "round" {
+		if (size.H == nil || !isLen(size.H)) && rep[1] != "round" {
 			h = h * nw / w
 		}
 		w = nw

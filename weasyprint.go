@@ -770,7 +770,7 @@ func (h *HTML) WritePDFFile(path string, opts *Options) error {
 		return err
 	}
 	if err := h.WritePDF(f, opts); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()

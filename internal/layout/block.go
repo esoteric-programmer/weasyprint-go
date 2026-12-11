@@ -612,10 +612,8 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 				adjoining = nil
 			}
 		} else if !stop {
-			var r inFlowResult
-			r = c.inFlowLayout(box, selfCB, index, child, newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace, posY, childSkip, discard, np)
+			r := c.inFlowLayout(box, selfCB, index, child, newChildren, pageIsEmpty, abs, fixed, adjoining, bottomSpace, posY, childSkip, discard, np)
 			abort, stop, resume, posY, adjoining, np, newChildren = r.abort, r.stop, r.resume, r.posY, r.adjoining, r.next, r.children
-			childSkip = nil
 		}
 		childSkip = nil
 		if !abort && !stop && c.linesExhausted() {
@@ -710,7 +708,7 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		_, hasClearance := c.getClearance(box, collapsed)
 		// (Formatting contexts holding floats contain them.)
 		if (math.IsNaN(box.H) || box.H == 0) && !hasClearance && mnH == 0 && box.BT == 0 && box.PT == 0 && box.BB == 0 && box.PB == 0 &&
-			!(box.EstablishesBFC() && holdsFloat(newChildren)) {
+			(!box.EstablishesBFC() || !holdsFloat(newChildren)) {
 			collapsingThrough = true
 		} else {
 			posY += collapsed
@@ -773,7 +771,7 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		np.Page = e
 		np.set = true
 	}
-	if nb.Marker != nil && nb.Marker.IsOutsideMarker == false {
+	if nb.Marker != nil && !nb.Marker.IsOutsideMarker {
 		c.layoutOutsideMarker(nb, isStart)
 	}
 	return blockResult{box: nb, resume: resume, next: np, adjoining: adjoining, collapsingThrough: collapsingThrough}

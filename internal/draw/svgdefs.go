@@ -65,8 +65,7 @@ func (sr *svgRenderer) bbox(n *html.Node, st svgStyle) ([4]float64, bool) {
 		ok := false
 		add := func(b [4]float64, m []float64) {
 			if m != nil {
-				var pts [8]float64
-				pts = [8]float64{b[0], b[1], b[2], b[1], b[0], b[3], b[2], b[3]}
+				pts := [8]float64{b[0], b[1], b[2], b[1], b[0], b[3], b[2], b[3]}
 				b = [4]float64{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)}
 				for i := 0; i < 8; i += 2 {
 					x := m[0]*pts[i] + m[2]*pts[i+1] + m[4]

@@ -945,7 +945,7 @@ func (in *Interp) registerCore() {
 			}
 			if c == '\r' {
 				if c2, err := f.ReadByte(); err == nil && c2 != '\n' {
-					f.UnreadByte()
+					_ = f.UnreadByte()
 				}
 				ok = true
 				break

@@ -187,8 +187,8 @@ func (c *Context) floatLayoutSkip(box *Box, cb *Box, cbi cbInfo, abs, fixed *abs
 	box.W = specifiedWidth(box, cbi.W)
 	box.H = specifiedHeight(box, cbi)
 	var nb *Box
-	switch {
-	case box.Kind == KReplaced:
+	switch box.Kind {
+	case KReplaced:
 		c.replacedWidthHeight(box, cbi)
 		nb = box
 	default:

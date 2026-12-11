@@ -171,11 +171,11 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		for j >= 0 && cls[j] == clSP {
 			j--
 		}
-		var beforeSP lbClass = clAL
+		var beforeSP = clAL
 		if j >= 0 {
 			beforeSP = norm(cls[j])
 		}
-		b := BreakNone
+		var b Break
 		switch {
 		case before == clBK:
 			b = BreakMandatory
@@ -234,7 +234,7 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			b = BreakNone // LB25
 		case before == clSY && (after == clAL || after == clID):
 			b = BreakAllowed // LB31 (URLs break after slashes)
-		case before == clIS && after == clNU && !(i >= 2 && cls[i-2] == clNU):
+		case before == clIS && after == clNU && (i < 2 || cls[i-2] != clNU):
 			b = BreakAllowed
 		case before == clCL && after == clOP:
 			b = BreakAllowed // LB31 (no rule forbids it)

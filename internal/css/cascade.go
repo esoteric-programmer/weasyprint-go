@@ -504,7 +504,7 @@ var fontSizeKeywordValues = map[string]float64{
 // root returns the root element's style (the style being computed for
 // the root itself).
 func (ctx *computeCtx) root() *Style {
-	if ctx.r.rootStyle != nil && !(ctx.parent == nil && ctx.pseudo == "") {
+	if ctx.r.rootStyle != nil && (ctx.parent != nil || ctx.pseudo != "") {
 		return ctx.r.rootStyle
 	}
 	return ctx.style
@@ -1275,8 +1275,5 @@ func (ctx *computeCtx) finish(c *cascaded) {
 	}
 	if s.Kw(POverflow) == "scroll" || s.Kw(POverflow) == "auto" {
 		s.vals[POverflow] = Keyword("hidden")
-	}
-	if ctx.pseudo == "marker" {
-		// ::marker accepts only a few properties; others inherit.
 	}
 }

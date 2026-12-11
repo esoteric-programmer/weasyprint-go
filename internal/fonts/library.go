@@ -68,7 +68,6 @@ type Library struct {
 	user     map[string][]*FaceInfo
 	loaded   map[*FaceInfo]*Font
 	fallback map[rune]*FaceInfo
-	allCmaps bool
 	byNorm   map[string][]*FaceInfo // families without blanks
 	fcOnce   sync.Once
 	fc       *FontConfig
@@ -177,7 +176,7 @@ func indexFile(path string) (faces []*FaceInfo) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	r := fileReader{f}
 	head := r.read(0, 12)
 	if len(head) < 12 {

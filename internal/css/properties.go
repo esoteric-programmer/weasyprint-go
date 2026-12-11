@@ -553,9 +553,10 @@ func parseContentList(ts []Token, ctx *ParseCtx, allowImages bool) ([]ContentIte
 					return nil, false
 				}
 				s := ""
-				if args[0].Type == TString {
+				switch args[0].Type {
+				case TString:
 					s = args[0].Value
-				} else if args[0].Type == TIdent {
+				case TIdent:
 					switch args[0].Value {
 					case "dotted":
 						s = "."

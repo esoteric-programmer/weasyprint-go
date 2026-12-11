@@ -114,9 +114,10 @@ func Levels(runes []rune, base int) []uint8 {
 			}
 			if nl <= maxDepth && overflowIsolates == 0 && overflowEmbeddings == 0 {
 				ov := ON
-				if t == RLO {
+				switch t {
+				case RLO:
 					ov = R
-				} else if t == LRO {
+				case LRO:
 					ov = L
 				}
 				if isIsolate {
@@ -357,7 +358,10 @@ func sequenceBounds(idx []int, orig []Class, levels []uint8, matching []int, bas
 	next := base
 	last := idx[len(idx)-1]
 	c := orig[last]
-	if !((c == LRI || c == RLI || c == FSI) && matching[last] < 0) && !(c == LRI || c == RLI || c == FSI) {
+	// A sequence ending with an isolate initiator ends with an unmatched
+	// one (a matched one continues with its PDI): eos is then the
+	// paragraph level.
+	if c != LRI && c != RLI && c != FSI {
 		for i := last + 1; i < n; i++ {
 			if !removed(orig[i]) {
 				next = int(levels[i])

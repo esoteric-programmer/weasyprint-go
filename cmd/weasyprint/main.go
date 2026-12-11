@@ -129,7 +129,7 @@ func main() {
 			i++
 		}
 	}
-	fs.Parse(flags)
+	_ = fs.Parse(flags) // ExitOnError: errors exit
 	if *version {
 		fmt.Println("WeasyPrint-Go version", weasyprint.Version)
 		return
@@ -149,8 +149,9 @@ func main() {
 	input, output := positional[0], positional[1]
 	if prof := os.Getenv("WEASYPRINT_GO_CPUPROFILE"); prof != "" {
 		if f, err := os.Create(prof); err == nil {
-			pprof.StartCPUProfile(f)
-			defer pprof.StopCPUProfile()
+			if err := pprof.StartCPUProfile(f); err == nil {
+				defer pprof.StopCPUProfile()
+			}
 		}
 	}
 	fail := func(code int, err any) {
@@ -341,6 +342,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "DEBUG: rendered %d pages in %v\n", len(rendered.Pages), time.Since(start))
 	}
 	var w io.Writer
+	var out *os.File
 	if output == "-" {
 		w = os.Stdout
 	} else {
@@ -348,11 +350,15 @@ func main() {
 		if err != nil {
 			fail(1, err)
 		}
-		defer f.Close()
-		w = f
+		out, w = f, f
 	}
 	if err := rendered.WritePDF(w); err != nil {
 		fail(1, err)
+	}
+	if out != nil {
+		if err := out.Close(); err != nil {
+			fail(1, err)
+		}
 	}
 	if err := httpErr(); err != nil {
 		fail(1, err)

@@ -665,15 +665,17 @@ func sizeTracks(tracks []*track, items []*gridItem, avail, gap float64, inline b
 		if it.colSpan == 1 {
 			t := tracks[it.col]
 			minKind := t.size.Min.Kind
-			if minKind == "auto" || minKind == "min-content" {
+			switch minKind {
+			case "auto", "min-content":
 				t.base = math.Max(t.base, it.minW)
-			} else if minKind == "max-content" {
+			case "max-content":
 				t.base = math.Max(t.base, it.maxW)
 			}
-			if t.size.Max.Kind == "auto" || t.size.Max.Kind == "max-content" {
+			switch t.size.Max.Kind {
+			case "auto", "max-content":
 				contentLimit[it.col] = math.Max(contentLimit[it.col], it.maxW)
 				hasContent[it.col] = true
-			} else if t.size.Max.Kind == "min-content" {
+			case "min-content":
 				contentLimit[it.col] = math.Max(contentLimit[it.col], it.minW)
 				hasContent[it.col] = true
 			}

@@ -21,7 +21,6 @@ type glyphRun struct {
 	actual string  // ActualText of a single glyph
 	mapped bool    // glyphs of a mapped cluster
 	items  []any
-	text   []string
 }
 
 // glyphText returns the text of glyph i for text extraction: the text of
@@ -321,10 +320,7 @@ func (cv *canvas) drawLeader(b *layout.Box) {
 	anchor := b.X + b.W + b.LeaderAnchor
 	start := anchor - math.Floor((anchor-b.X)/w+1e-9)*w
 	color := b.Style.Color(css.PColor)
-	m := cv.r.shaper.PrimaryMetrics(spec)
-	lh := b.Style.LineHeight(m.Ascent + m.Descent)
-	baseline := b.Y + b.MT + (b.H+(lh-(m.Ascent+m.Descent)))/2
-	baseline = b.Y + b.Baseline
+	baseline := b.Y + b.Baseline
 	for x := start; x+w <= b.X+b.W+1e-6; x += w {
 		cv.drawGlyphs(sh.Runes, sh.Glyphs, nil, x, baseline, color)
 	}

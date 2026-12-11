@@ -244,7 +244,7 @@ func (in *Interp) drawImage(p imageParams) {
 	// alternately). Missing data is drawn as zeros.
 	for y := 0; y < p.h; y++ {
 		for i, r := range readers {
-			io.ReadFull(r, raw[i][y*rowBytes:(y+1)*rowBytes])
+			_, _ = io.ReadFull(r, raw[i][y*rowBytes:(y+1)*rowBytes])
 		}
 	}
 	for _, src := range p.sources {

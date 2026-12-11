@@ -8,7 +8,7 @@ import (
 )
 
 func TestBreaks(t *testing.T) {
-	r := []rune("Hello world-wide (test), 漢字です. ab­cd")
+	r := []rune("Hello world-wide (test), 漢字です. ab\u00adcd")
 	b := Breaks(r, BreakOptions{})
 	var got []int
 	for i, k := range b {

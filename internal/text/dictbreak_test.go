@@ -66,7 +66,7 @@ func TestPunctuationBreaks(t *testing.T) {
 
 // line-break: anywhere gives ordinary soft wrap opportunities.
 func TestLineBreakAnywhere(t *testing.T) {
-	if got := split("XX ‍XX", BreakOptions{Anywhere: true, LineAnywhere: true}); got != "X|X |‍|X|X" {
+	if got := split("XX \u200dXX", BreakOptions{Anywhere: true, LineAnywhere: true}); got != "X|X |\u200d|X|X" {
 		t.Errorf("got %q", got)
 	}
 }

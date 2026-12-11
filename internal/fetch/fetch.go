@@ -121,7 +121,7 @@ func fetchWith(rawURL string, o *Options) (*Result, error) {
 			}
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode >= 300 {
 			err := fmt.Errorf("HTTP %d for %s", resp.StatusCode, rawURL)
 			if o.FailOnErrors && o.OnFatal != nil {
@@ -166,7 +166,7 @@ func writeCache(dir, rawURL string, r *Result) {
 		return
 	}
 	if data, err := json.Marshal(r); err == nil && os.MkdirAll(dir, 0o755) == nil {
-		os.WriteFile(cachePath(dir, rawURL), data, 0o644)
+		_ = os.WriteFile(cachePath(dir, rawURL), data, 0o644) // the cache is optional
 	}
 }
 

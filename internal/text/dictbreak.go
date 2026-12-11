@@ -145,7 +145,7 @@ func (e *breakEngine) load() {
 		if err != nil {
 			return
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		z, err := gzip.NewReader(f)
 		if err != nil {
 			return

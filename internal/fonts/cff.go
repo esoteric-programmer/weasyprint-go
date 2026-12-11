@@ -159,7 +159,7 @@ func readIndex(b []byte, off int) (cffIndex, error) {
 
 func writeIndex(items [][]byte) []byte {
 	var b bytes.Buffer
-	binary.Write(&b, binary.BigEndian, uint16(len(items)))
+	writeBE(&b, uint16(len(items)))
 	if len(items) == 0 {
 		return b.Bytes()
 	}

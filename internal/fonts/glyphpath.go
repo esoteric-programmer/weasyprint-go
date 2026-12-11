@@ -100,7 +100,6 @@ func (f *Font) glyfOutline(g int, m [6]float64, depth int) []OutlineSeg {
 		var startPt point
 		if k < 0 {
 			startPt = point{(c[0].x + c[1%n].x) / 2, (c[0].y + c[1%n].y) / 2, true}
-			k = 0
 			// The rotation starts after the virtual point.
 			c = append(c[1:], c[0])
 			k = n - 1

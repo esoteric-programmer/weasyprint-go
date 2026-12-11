@@ -75,15 +75,6 @@ type sideInfo struct {
 	color css.Color
 }
 
-func (cv *canvas) fillRing(outer rect, or [4][2]float64, w [4]float64) {
-	inner := rect{outer.x + w[3], outer.y + w[0], outer.w - w[1] - w[3], outer.h - w[0] - w[2]}
-	pathRounded(cv.c, outer, or)
-	if inner.w > 0 && inner.h > 0 {
-		pathRounded(cv.c, inner, shrinkRadii(or, w[0], w[1], w[2], w[3]))
-	}
-	cv.c.FillEvenOdd()
-}
-
 func (cv *canvas) drawBorders(b *layout.Box) {
 	if b.Style == nil {
 		return
@@ -92,7 +83,7 @@ func (cv *canvas) drawBorders(b *layout.Box) {
 		return
 	}
 	// A border image replaces the border.
-	if k, ok := b.Style.Get(css.PBorderImageSource).(css.Keyword); !(ok && k == "none") {
+	if k, ok := b.Style.Get(css.PBorderImageSource).(css.Keyword); !ok || k != "none" {
 		if cv.drawBorderImage(b, borderImage) {
 			return
 		}
@@ -165,7 +156,7 @@ func (cv *canvas) drawBorderSides(outer rect, or [4][2]float64, sides [4]sideInf
 			continue
 		}
 		cv.c.Save()
-		clipBorderSegment(cv.c, styles[i], widths[i], i, outer, widths, or)
+		clipBorderSegment(cv.c, styles[i], i, outer, widths, or)
 		cv.drawRoundedBorder(outer, or, widths, styles[i], styledColor(styles[i], sides[i].color, i))
 		cv.c.Restore()
 	}

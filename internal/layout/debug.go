@@ -23,7 +23,7 @@ func Dump(w io.Writer, b *Box, depth int) {
 		}
 		extra = fmt.Sprintf(" %q", t)
 	}
-	fmt.Fprintf(w, "%s%s x=%.2f y=%.2f w=%.2f h=%.2f m=(%.1f %.1f %.1f %.1f) p=(%.1f %.1f %.1f %.1f) b=(%.1f %.1f %.1f %.1f) bl=%.2f%s\n",
+	_, _ = fmt.Fprintf(w, "%s%s x=%.2f y=%.2f w=%.2f h=%.2f m=(%.1f %.1f %.1f %.1f) p=(%.1f %.1f %.1f %.1f) b=(%.1f %.1f %.1f %.1f) bl=%.2f%s\n",
 		strings.Repeat("  ", depth), name, b.X, b.Y, b.W, b.H, b.MT, b.MR, b.MB, b.ML, b.PT, b.PR, b.PB, b.PL, b.BT, b.BR, b.BB, b.BL, b.Baseline, extra)
 	for _, ch := range b.Children {
 		Dump(w, ch, depth+1)

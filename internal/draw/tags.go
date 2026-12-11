@@ -122,14 +122,13 @@ type structElem struct {
 }
 
 type tagBuilder struct {
-	r        *Renderer
-	page     int
-	pageRef  pdf.Ref
-	marks    map[*layout.Box][]tagMark
-	nums     map[int]pdf.Ref
-	annots   *[]annotStruct
-	cells    map[*layout.Box]pdf.Dict
-	consumed map[*layout.Box]bool
+	r       *Renderer
+	page    int
+	pageRef pdf.Ref
+	marks   map[*layout.Box][]tagMark
+	nums    map[int]pdf.Ref
+	annots  *[]annotStruct
+	cells   map[*layout.Box]pdf.Dict
 }
 
 type annotStruct struct {
@@ -346,9 +345,10 @@ func (tb *tagBuilder) tableHeaders(table *layout.Box, elem *structElem) {
 	var collect func(b *layout.Box)
 	collect = func(b *layout.Box) {
 		for _, ch := range b.Children {
-			if ch.Kind == layout.KRow {
+			switch ch.Kind {
+			case layout.KRow:
 				rows = append(rows, ch)
-			} else if ch.Kind == layout.KRowGroup {
+			case layout.KRowGroup:
 				collect(ch)
 			}
 		}

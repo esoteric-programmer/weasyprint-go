@@ -36,10 +36,10 @@ func buildSFNT(version []byte, tables map[string][]byte) []byte {
 		es *= 2
 		lg++
 	}
-	binary.Write(&out, binary.BigEndian, uint16(n))
-	binary.Write(&out, binary.BigEndian, uint16(es*16))
-	binary.Write(&out, binary.BigEndian, uint16(lg))
-	binary.Write(&out, binary.BigEndian, uint16(n*16-es*16))
+	writeBE(&out, uint16(n))
+	writeBE(&out, uint16(es*16))
+	writeBE(&out, uint16(lg))
+	writeBE(&out, uint16(n*16-es*16))
 	offset := 12 + 16*n
 	headOffset := -1
 	for _, t := range tags {
@@ -51,9 +51,9 @@ func buildSFNT(version []byte, tables map[string][]byte) []byte {
 			data = d
 		}
 		out.WriteString(t)
-		binary.Write(&out, binary.BigEndian, checksum(data))
-		binary.Write(&out, binary.BigEndian, uint32(offset))
-		binary.Write(&out, binary.BigEndian, uint32(len(data)))
+		writeBE(&out, checksum(data))
+		writeBE(&out, uint32(offset))
+		writeBE(&out, uint32(len(data)))
 		if t == "head" {
 			headOffset = offset
 		}
@@ -254,7 +254,7 @@ func (f *Font) Subset(glyphs map[uint16]bool, hinting ...bool) []byte {
 					lsb = u16(hmtx, p)
 				}
 			}
-			binary.Write(&mtx, binary.BigEndian, [2]uint16{adv, lsb})
+			writeBE(&mtx, [2]uint16{adv, lsb})
 		}
 		tables["hmtx"] = mtx.Bytes()
 		h := append([]byte(nil), hhea...)
@@ -349,7 +349,7 @@ func subsetName(name []byte) []byte {
 		}
 		platform, encoding, lang, id := u16(name, p), u16(name, p+2), u16(name, p+4), u16(name, p+6)
 		length, off := int(u16(name, p+8)), int(u16(name, p+10))
-		if id > 6 || !(platform == 3 && lang == 0x409 || platform == 1 && lang == 0) {
+		if id > 6 || ((platform != 3 || lang != 0x409) && (platform != 1 || lang != 0)) {
 			continue
 		}
 		if strOff+off+length > len(name) {
@@ -358,10 +358,10 @@ func subsetName(name []byte) []byte {
 		recs = append(recs, rec{[4]uint16{platform, encoding, lang, id}, id, name[strOff+off : strOff+off+length]})
 	}
 	var out, strs bytes.Buffer
-	binary.Write(&out, binary.BigEndian, [3]uint16{0, uint16(len(recs)), uint16(6 + 12*len(recs))})
+	writeBE(&out, [3]uint16{0, uint16(len(recs)), uint16(6 + 12*len(recs))})
 	for _, r := range recs {
-		binary.Write(&out, binary.BigEndian, r.hdr)
-		binary.Write(&out, binary.BigEndian, [2]uint16{uint16(len(r.data)), uint16(strs.Len())})
+		writeBE(&out, r.hdr)
+		writeBE(&out, [2]uint16{uint16(len(r.data)), uint16(strs.Len())})
 		strs.Write(r.data)
 	}
 	out.Write(strs.Bytes())
@@ -375,7 +375,7 @@ func (f *Font) CFFCIDs() map[uint16]uint16 {
 	if len(cff) < 4 {
 		return nil
 	}
-	defer func() { recover() }()
+	defer func() { _ = recover() }()
 	hdrSize := int(cff[2])
 	// Name INDEX.
 	off := skipIndex(cff, hdrSize)

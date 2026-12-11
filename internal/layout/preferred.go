@@ -145,12 +145,13 @@ func marginWidthOf(box *Box, w float64, left, right bool) float64 {
 	pct := 0.0
 	add := func(id css.PropID) {
 		if l, ok := s.Get(id).(css.Length); ok {
-			if l.Unit == "%" {
+			switch l.Unit {
+			case "%":
 				pct += l.V
-			} else if l.Unit == "calc" {
+			case "calc":
 				w += l.V
 				pct += l.Pct
-			} else {
+			default:
 				w += l.V
 			}
 		}

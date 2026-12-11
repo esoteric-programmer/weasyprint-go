@@ -511,17 +511,17 @@ func (cv *canvas) setSpecialColor(col css.Color, stroke bool) bool {
 	if stroke {
 		op, csOp = "SC", "CS"
 	}
-	switch {
-	case col.Space == "":
+	switch col.Space {
+	case "":
 		return false
-	case col.Space == "device-cmyk":
+	case "device-cmyk":
 		k := "k"
 		if stroke {
 			k = "K"
 		}
 		cv.c.Op(fmt.Sprintf("%s %s %s %s %s", n(col.C[0]), n(col.C[1]), n(col.C[2]), n(col.C[3]), k))
 		return true
-	case col.Space == "lab-d50" || col.Space == "lab-d65":
+	case "lab-d50", "lab-d65":
 		cv.useColorSpace(col.Space)
 		cv.c.Op(fmt.Sprintf("/%s %s %s %s %s %s", col.Space, csOp, n(col.C[0]), n(col.C[1]), n(col.C[2]), op))
 		return true
@@ -1081,7 +1081,7 @@ func (cv *canvas) backgroundAndBorder(b *layout.Box) {
 			cv.drawBackground(b)
 		}
 		cv.drawBoxShadows(b, true)
-		if !((b.Kind == layout.KCell || b.Kind == layout.KTable) && b.Collapse != nil) {
+		if (b.Kind != layout.KCell && b.Kind != layout.KTable) || b.Collapse == nil {
 			cv.drawBorders(b)
 		}
 	})
@@ -1149,7 +1149,7 @@ func (cv *canvas) drawTablePartBackground(b *layout.Box, cells []*layout.Box) {
 	// Nothing is painted behind hidden empty cells.
 	kept := cells[:0:0]
 	for _, c := range cells {
-		if !(c.Collapse == nil && c.CellEmpty && c.Style.Kw(css.PEmptyCells) == "hide") {
+		if c.Collapse != nil || !c.CellEmpty || c.Style.Kw(css.PEmptyCells) != "hide" {
 			kept = append(kept, c)
 		}
 	}

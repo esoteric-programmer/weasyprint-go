@@ -283,11 +283,11 @@ func minMaxWidth(b *Box, cbWidth float64) (float64, float64) {
 
 func minMaxHeight(b *Box, cb cbInfo) (float64, float64) {
 	min := 0.0
-	if l, ok := b.Style.Get(css.PMinHeight).(css.Length); ok && !(l.IsPercent() && cb.HAuto) {
+	if l, ok := b.Style.Get(css.PMinHeight).(css.Length); ok && (!l.IsPercent() || !cb.HAuto) {
 		min = math.Max(0, l.Resolve(cb.H)-boxSizingHeight(b))
 	}
 	max := math.Inf(1)
-	if l, ok := b.Style.Get(css.PMaxHeight).(css.Length); ok && !(l.IsPercent() && cb.HAuto) {
+	if l, ok := b.Style.Get(css.PMaxHeight).(css.Length); ok && (!l.IsPercent() || !cb.HAuto) {
 		max = math.Max(0, l.Resolve(cb.H)-boxSizingHeight(b))
 	}
 	return min, max

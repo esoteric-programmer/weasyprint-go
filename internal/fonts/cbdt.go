@@ -14,7 +14,7 @@ func (f *Font) GlyphPNG(gid uint16) []byte {
 	if !f.HasColorBitmaps() {
 		return nil
 	}
-	defer func() { recover() }()
+	defer func() { _ = recover() }()
 	cblc, cbdt := f.tables["CBLC"], f.tables["CBDT"]
 	numSizes := int(u32(cblc, 4))
 	best, bestPPEM := -1, -1

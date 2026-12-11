@@ -247,7 +247,7 @@ func loadDict(file string, hunspell bool) *Dict {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
 		return nil

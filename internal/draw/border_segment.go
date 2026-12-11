@@ -13,7 +13,7 @@ import (
 // side is 0 top, 1 right, 2 bottom, 3 left; widths are the border widths
 // (top, right, bottom, left) and radii the outer corner radii (top-left,
 // top-right, bottom-right, bottom-left).
-func clipBorderSegment(c *pdf.Content, style string, width float64, side int, bb rect, widths [4]float64, radii [4][2]float64) {
+func clipBorderSegment(c *pdf.Content, style string, side int, bb rect, widths [4]float64, radii [4][2]float64) {
 	bbx, bby, bbw, bbh := bb.x, bb.y, bb.w, bb.h
 	tlh, tlv := radii[0][0], radii[0][1]
 	trh, trv := radii[1][0], radii[1][1]
@@ -39,7 +39,8 @@ func clipBorderSegment(c *pdf.Content, style string, width float64, side int, bb
 		return math.Pi / 8 * (a + b) * (1 + 3*x*x/(10+math.Sqrt(4-3*x*x)))
 	}
 	drawDash := func(cx, cy, w, h, r float64) {
-		if style == "dotted" {
+		switch style {
+		case "dotted":
 			ratio := r / math.Sqrt(math.Pi)
 			c.MoveTo(cx+r, cy)
 			c.CurveTo(cx+r, cy+ratio, cx+ratio, cy+r, cx, cy+r)
@@ -47,14 +48,14 @@ func clipBorderSegment(c *pdf.Content, style string, width float64, side int, bb
 			c.CurveTo(cx-r, cy-ratio, cx-ratio, cy-r, cx, cy-r)
 			c.CurveTo(cx+ratio, cy-r, cx+r, cy-ratio, cx+r, cy)
 			c.ClosePath()
-		} else if style == "dashed" {
+		case "dashed":
 			c.Rect(cx-w/2, cy-h/2, w, h)
 		}
 	}
 
 	var px1, py1, px2, py2 float64
 	var rounded1, rounded2 bool
-	var way, angle, mainOffset float64
+	var width, way, angle, mainOffset float64
 	switch side {
 	case 0:
 		px1, py1, rounded1 = transitionPoint(tlh, tlv, bl, bt)

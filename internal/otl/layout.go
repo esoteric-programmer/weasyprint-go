@@ -10,7 +10,6 @@ package otl
 
 import (
 	"errors"
-	"sort"
 	"sync/atomic"
 )
 
@@ -19,13 +18,6 @@ var errBounds = errors.New("otl: table out of bounds")
 // data is a font table read with bounds checks; reading past its end
 // panics with errBounds, which the shaper recovers from.
 type data []byte
-
-func (d data) u8(off int) uint8 {
-	if off < 0 || off >= len(d) {
-		panic(errBounds)
-	}
-	return d[off]
-}
 
 func (d data) u16(off int) uint16 {
 	if off < 0 || off+2 > len(d) {
@@ -246,11 +238,10 @@ func (t *layoutTable) hasFeature(ls int, tag string) bool {
 
 // lookup is a parsed lookup table header.
 type lookup struct {
-	typ        uint16
-	flag       uint16
-	filterSet  int
-	subtables  []int // absolute offsets, extensions resolved
-	coverageOK bool
+	typ       uint16
+	flag      uint16
+	filterSet int
+	subtables []int // absolute offsets, extensions resolved
 }
 
 func (t *layoutTable) lookup(i int) *lookup {
@@ -332,17 +323,6 @@ func (g *gdef) inMarkSet(set int, id uint16) bool {
 	}
 	off := g.markSets + int(d.u32(g.markSets+4+4*set))
 	return d.coverage(off, id) >= 0
-}
-
-func sortedUnique(v []int) []int {
-	sort.Ints(v)
-	out := v[:0]
-	for i, x := range v {
-		if i == 0 || x != v[i-1] {
-			out = append(out, x)
-		}
-	}
-	return out
 }
 
 // featureVariations returns the feature table substitutions of a feature

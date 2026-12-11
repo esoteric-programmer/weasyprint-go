@@ -249,9 +249,7 @@ func (b *Builder) element(e *html.Node, parentStyle *css.Style) []*Box {
 		}
 		return nil
 	case "math", "video", "audio", "canvas", "iframe":
-		if e.Tag != "iframe" {
-			// Not rendered beyond their fallback content.
-		}
+		// Only their content (the fallback) is rendered.
 	}
 
 	b.pushScope()

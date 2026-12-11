@@ -102,7 +102,7 @@ func (c *Context) definiteRatioWidth(b *Box, cbW, cbH float64) (float64, bool) {
 		h = math.Max(mnH, math.Min(mxH, h))
 	}
 	w := ratioWidth(b, h, r)
-	mn, mx := 0.0, math.Inf(1)
+	var mn, mx float64
 	if !math.IsNaN(cbW) {
 		mn, mx = minMaxWidth(b, cbW)
 	} else {
