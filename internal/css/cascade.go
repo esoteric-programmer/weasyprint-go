@@ -785,6 +785,9 @@ func (r *Resolver) compute(c *cascaded, parent *Style, elem *html.Node, pseudo s
 			defer func() {
 				if v != nil {
 					s.Declared = append(s.Declared, id)
+					if w, ok := v.(CSSWide); ok && parent != nil && (w == "inherit" || (w != "initial" && Props[id].Inherited)) {
+						s.FromParent = append(s.FromParent, id)
+					}
 				}
 			}()
 		}

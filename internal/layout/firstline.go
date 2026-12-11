@@ -58,6 +58,9 @@ func mergedStyle(r *css.Resolver, parent *css.Style, styles []*css.Style, pseudo
 		for _, id := range ps.Declared {
 			s.Set(id, ps.Get(id))
 		}
+		for _, id := range ps.FromParent {
+			s.Set(id, parent.Get(id))
+		}
 	}
 	s.Pseudo = pseudo
 	if pseudo == "first-letter" {

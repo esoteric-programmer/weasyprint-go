@@ -879,3 +879,23 @@ func TestSVGFontFace(t *testing.T) {
 		t.Errorf("the font of the SVG @font-face rule is not used")
 	}
 }
+
+// On the first line, ::first-letter inherits from ::first-line: "inherit"
+// gives the first line's value.
+func TestFirstLetterInheritsFirstLine(t *testing.T) {
+	doc, _ := render(t, `<style>p::first-line { color: blue } p::first-letter { color: inherit; font-size: 20px }</style><p>Hello</p>`, nil)
+	var found bool
+	for _, p := range doc.pages {
+		p.Box.Descendants(func(b *layout.Box) {
+			if b.Pseudo == "first-letter" {
+				found = true
+				if c := b.Style.Color(css.PColor); c.R != 0 || c.G != 0 || c.B != 1 {
+					t.Errorf("first letter color is %v, want blue", c)
+				}
+			}
+		})
+	}
+	if !found {
+		t.Fatal("no first-letter box")
+	}
+}

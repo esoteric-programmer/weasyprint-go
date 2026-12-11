@@ -605,6 +605,10 @@ reproduced:
   `userSpaceOnUse`; strokes painted with patterns are drawn as thin dashed
   lines; marker angles are averaged without wrapping (wrong for turns
   near 180°).
+* Page-margin boxes with an auto width are never wider than their
+  max-content width: the free space of a page side is not shared between
+  them, so a header in `@top-left` with a border or background is only
+  as wide as its text instead of filling the width of the page.
 * With asymmetric `bleed`, the PDF `MediaBox` uses the top bleed at the
   bottom (and the reverse), cropping the page.
 * Floats and absolutely positioned boxes split across pages lose their
