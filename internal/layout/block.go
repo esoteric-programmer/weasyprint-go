@@ -106,7 +106,25 @@ func (c *Context) blockBoxLayout(box *Box, bottomSpace float64, skip Skip, cb *B
 	if box.Kind == KTableWrapper {
 		c.tableWrapperWidth(box, cbi)
 	}
+	ratioAuto := false
+	if math.IsNaN(box.W) && !math.IsNaN(box.H) {
+		// An auto width given by the aspect ratio and the height.
+		if w, ok := c.definiteRatioWidth(box, cbi.W, box.H); ok {
+			box.W = w
+		}
+	} else if math.IsNaN(box.W) && aspectRatio(box) > 0 {
+		ratioAuto = true
+	}
+	ml, mr := box.ML, box.MR
 	blockLevelWidth(box, cbi.W, true, cbi.Style)
+	if ratioAuto {
+		// The min and max heights are transferred to the width.
+		mn, mx := transferredWidthLimits(box, cbi)
+		if w := math.Max(mn, math.Min(mx, box.W)); w != box.W {
+			box.ML, box.MR, box.W = ml, mr, w
+			blockLevelWidth(box, cbi.W, true, cbi.Style)
+		}
+	}
 	var res blockResult
 	if isMulticol(box) {
 		res = c.columnsLayout(box, bottomSpace, skip, cbi, pageIsEmpty, abs, fixed, adjoining)
@@ -498,6 +516,15 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		box.MT, box.PT, box.BT = 0, 0, 0
 	}
 	discard = discard || box.Style.Kw(css.PContinue) == "discard"
+	ratioGrow := false
+	if r := aspectRatio(box); r > 0 && isStart && math.IsNaN(box.H) && !math.IsNaN(box.W) {
+		// An auto height given by the aspect ratio and the width; with
+		// min-height: auto, the content can make it taller (up to the
+		// max height), unless the box is a scroll container.
+		mn, mx := minMaxHeight(box, cbi)
+		box.H = math.Max(mn, math.Min(mx, ratioHeight(box, box.W, r)))
+		ratioGrow = box.Style.IsAuto(css.PMinHeight) && !isScrollContainer(box)
+	}
 	defer c.pushLineLimit(box)()
 	drawBottomDecoration := discard || box.Style.Kw(css.PBoxDecorationBreak) == "clone"
 	if drawBottomDecoration {
@@ -712,6 +739,11 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 	}
 	if math.IsNaN(nb.H) {
 		nb.H = math.Max(0, posY-nb.ContentY())
+	} else if ratioGrow {
+		if h := posY - nb.ContentY(); h > nb.H {
+			_, mx := minMaxHeight(nb, cbi)
+			nb.H = math.Max(nb.H, math.Min(h, mx))
+		}
 	}
 	if isCB {
 		for _, a := range abs.boxes {

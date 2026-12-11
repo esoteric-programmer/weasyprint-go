@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/esoteric-programmer/weasyprint-go/internal/css"
@@ -599,6 +600,8 @@ func (h *HTML) Render(opts *Options) (doc *Document, err error) {
 		ctx.Hyphens = hyphens
 		pages = ctx.LayoutDocument(root)
 	}
+	// The fonts of the @font-face rules of SVG images (drawn later).
+	loadFontFaces(lib, svgFontFaces(pages, imgs), fetcher, warn)
 	if os.Getenv("WEASYPRINT_GO_DEBUG") != "" {
 		for i, p := range pages {
 			fmt.Fprintf(os.Stderr, "=== page %d (%.1fx%.1f)\n", i+1, p.Width, p.Height)
@@ -612,6 +615,37 @@ func (h *HTML) Render(opts *Options) (doc *Document, err error) {
 		doc.Pages = append(doc.Pages, &Page{Width: p.Width, Height: p.Height})
 	}
 	return doc, nil
+}
+
+// svgFontFaces returns the @font-face rules of the SVG images of the
+// document, once each.
+func svgFontFaces(pages []*layout.Page, imgs *images.Cache) []*css.FontFaceRule {
+	seen := map[*images.SVG]bool{}
+	var out []*css.FontFaceRule
+	add := func(s *images.SVG) {
+		if s != nil && !seen[s] {
+			seen[s] = true
+			out = append(out, s.FontFaces...)
+		}
+	}
+	var walk func(b *layout.Box)
+	walk = func(b *layout.Box) {
+		if b.Image != nil {
+			add(b.Image.SVG)
+		}
+		for _, ch := range b.Children {
+			walk(ch)
+		}
+	}
+	for _, p := range pages {
+		walk(p.Box)
+	}
+	svgs := imgs.SVGs()
+	sort.Slice(svgs, func(i, j int) bool { return svgs[i].URL < svgs[j].URL })
+	for _, s := range svgs {
+		add(s)
+	}
+	return out
 }
 
 func targetValues(pages []*layout.Page, b *layout.Builder) map[string]map[string][]int {

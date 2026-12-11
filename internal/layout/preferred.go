@@ -9,6 +9,9 @@ import (
 
 // shrinkToFit returns the shrink-to-fit content width.
 func (c *Context) shrinkToFit(box *Box, available float64) float64 {
+	if w, ok := c.definiteRatioWidth(box, math.NaN(), math.NaN()); ok {
+		return w
+	}
 	mn, mx := c.preferredWidths(box)
 	return math.Min(math.Max(mn, available), mx)
 }
@@ -28,6 +31,10 @@ func (c *Context) maxContent(box *Box, outer bool) float64 {
 }
 
 func (c *Context) contentWidth(box *Box, outer, minimum bool) float64 {
+	if w, ok := c.definiteRatioWidth(box, math.NaN(), math.NaN()); ok {
+		// The width given by the aspect ratio and a definite height.
+		return adjustWidth(box, outer, w)
+	}
 	switch box.Kind {
 	case KTableWrapper:
 		mn, mx := c.tablePreferredWidths(box, outer)
@@ -261,7 +268,10 @@ func (c *Context) replacedIntrinsicWidth(box *Box, minimum bool) float64 {
 		return l.V - boxSizingWidthStyle(box.Style)
 	}
 	w, h, _ := box.Image.IntrinsicSize()
-	r := box.Image.Ratio()
+	r, explicit := replacedRatio(box)
+	if explicit && w > 0 {
+		h = w / r
+	}
 	if l, ok := box.Style.Get(css.PHeight).(css.Length); ok && !l.IsPercent() {
 		if r > 0 {
 			return (l.V - boxSizingHeightStyle(box.Style)) * r

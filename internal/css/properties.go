@@ -306,6 +306,46 @@ func parseSpacing(ts []Token, ctx *ParseCtx) Value {
 
 // parseContain parses contain: none | strict | content |
 // [size || inline-size || layout || style || paint].
+// AspectRatio is the value of aspect-ratio: auto, a ratio (width /
+// height, 0 for none or a degenerate ratio) or both.
+type AspectRatio struct {
+	Auto  bool
+	Ratio float64
+}
+
+func parseAspectRatio(ts []Token, _ *ParseCtx) Value {
+	var out AspectRatio
+	hasRatio := false
+	for i := 0; i < len(ts); i++ {
+		t := ts[i]
+		switch {
+		case t.Type == TIdent && t.Value == "auto" && !out.Auto:
+			out.Auto = true
+		case t.Type == TNumber && t.Num >= 0 && !hasRatio:
+			hasRatio = true
+			w, h := t.Num, 1.0
+			if i+2 < len(ts) && ts[i+1].IsDelim("/") && ts[i+2].Type == TNumber && ts[i+2].Num >= 0 {
+				h = ts[i+2].Num
+				i += 2
+			} else if i+1 < len(ts) && ts[i+1].IsDelim("/") {
+				return nil
+			}
+			if w > 0 && h > 0 && !math.IsInf(w/h, 0) {
+				out.Ratio = w / h
+			}
+		default:
+			return nil
+		}
+	}
+	if !out.Auto && !hasRatio {
+		return nil
+	}
+	if !hasRatio {
+		out.Auto = true
+	}
+	return out
+}
+
 func parseContain(ts []Token, _ *ParseCtx) Value {
 	if t, ok := single(ts); ok && t.Type == TIdent {
 		switch t.Value {
@@ -1341,6 +1381,7 @@ var (
 	PTransformOrigin      = def("transform-origin", false, Position{"left", Percent(50), "top", Percent(50)}, parseSinglePosition)
 	PObjectFit            = def("object-fit", false, Keyword("fill"), kw("fill", "contain", "cover", "none", "scale-down"))
 	PContain              = def("contain", false, Keyword("none"), parseContain)
+	PAspectRatio          = def("aspect-ratio", false, AspectRatio{Auto: true}, parseAspectRatio)
 	PLineBreak            = def("line-break", true, Keyword("auto"), kw("auto", "loose", "normal", "strict", "anywhere"))
 	PTextJustify          = def("text-justify", true, Keyword("auto"), kw("auto", "none", "inter-word", "inter-character", "distribute"))
 	PObjectPosition       = def("object-position", false, Position{"left", Percent(50), "top", Percent(50)}, parseSinglePosition)

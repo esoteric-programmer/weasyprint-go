@@ -566,7 +566,13 @@ func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		case "normal", "stretch":
 			if b.Style.IsAuto(css.PHeight) && b.Kind != KReplaced {
 				nh := h - (b.MT + b.MB + b.PT + b.PB + b.BT + b.BB)
-				if nh > b.H {
+				if aspectRatio(b) > 0 {
+					// Items with an aspect ratio are only stretched by an
+					// explicit stretch ("normal" behaves as start).
+					if as == "stretch" {
+						b.H = math.Max(0, nh)
+					}
+				} else if nh > b.H {
 					b.H = nh
 				}
 			}

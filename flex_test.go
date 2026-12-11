@@ -3,6 +3,7 @@ package weasyprint
 import (
 	"bytes"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -837,5 +838,44 @@ body{overflow:hidden;margin:0;font:10px/1 monospace} div{position:absolute;top:0
 	}
 	if a := boxesByID(doc)["a"]; len(a) != 2 || a[1].page != 1 {
 		t.Errorf("absolutely positioned box in %d fragments, want 2 on two pages", len(a))
+	}
+}
+
+// aspect-ratio gives the auto size from the other one, with the content
+// as minimum (unless the box clips), transferred min/max sizes and the
+// box-sizing box (the content box for "auto && ratio").
+func TestAspectRatio(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:400px} body{margin:0} div div{width:100px}</style>
+<div id=a style="width:200px;aspect-ratio:2/1"></div>
+<div id=b style="height:50px;aspect-ratio:2;float:left"></div>
+<div id=c style="width:100px;aspect-ratio:1;clear:both"><div style="height:150px"></div></div>
+<div id=d style="width:100px;aspect-ratio:1;overflow:hidden"><div style="height:150px"></div></div>
+<div id=e style="height:20px;aspect-ratio:1;position:absolute"><div></div></div>
+<div id=f style="aspect-ratio:1;max-height:30px"></div>
+<div id=g style="width:100px;aspect-ratio:1;box-sizing:border-box;padding-left:50px"></div>
+<div id=h style="width:100px;aspect-ratio:auto 1;box-sizing:border-box;padding-left:50px"></div>`, nil)
+	b := boxesByID(doc)
+	for _, c := range []struct {
+		id   string
+		w, h float64
+	}{{"a", 200, 100}, {"b", 100, 50}, {"c", 100, 150}, {"d", 100, 100}, {"e", 100, 20}, {"f", 30, 30}, {"g", 50, 100}, {"h", 50, 50}} {
+		x := b[c.id][0].box
+		if !near(x.W, c.w) || !near(x.H, c.h) {
+			t.Errorf("box %s is %vx%v, want %vx%v", c.id, x.W, x.H, c.w, c.h)
+		}
+	}
+}
+
+// The @font-face rules of SVG images are loaded for their text.
+func TestSVGFontFace(t *testing.T) {
+	font, err := filepath.Abs("internal/fonts/testdata/sub.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pdf := render(t, `<svg width="200" height="40" xmlns="http://www.w3.org/2000/svg"><style>
+@font-face { font-family: SubFont; src: url(file://`+filepath.ToSlash(font)+`) } text { font-family: SubFont }
+</style><text x="0" y="20">Hello</text></svg>`, &Options{Uncompressed: true})
+	if !bytes.Contains(pdf, []byte("DejaVuSans")) {
+		t.Errorf("the font of the SVG @font-face rule is not used")
 	}
 }

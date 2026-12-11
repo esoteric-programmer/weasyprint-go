@@ -634,6 +634,12 @@ func parsePageSelectors(ts []Token) ([]PageSelector, bool) {
 	return out, true
 }
 
+// ParseFontFace parses the content of an @font-face rule (nil if it is
+// invalid); URLs are resolved against baseURL.
+func ParseFontFace(content []Token, baseURL string) *FontFaceRule {
+	return parseFontFace(content, baseURL)
+}
+
 func parseFontFace(content []Token, baseURL string) *FontFaceRule {
 	decls, _ := ParseDeclarations(content)
 	ff := &FontFaceRule{Style: "normal", Weight: [2]float64{400, 400}, Stretch: "normal", BaseURL: baseURL}

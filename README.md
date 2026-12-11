@@ -277,6 +277,12 @@ linear/radial/repeating gradients (with color hints and transparency),
 * Multi-column layout with balancing, column rules and
   `column-span: all`.
 * `transform` (2D) and `opacity`.
+* `aspect-ratio` (not supported by WeasyPrint): the auto width or height
+  of blocks, floats, inline blocks, absolutely positioned boxes, flex and
+  grid items and containers is given by the other size, transferring
+  the min and max sizes; with `min-width`/`min-height: auto`, the size is
+  not smaller than the content (unless the box clips it). It also
+  overrides the natural ratio of images.
 
 **Paged media**: `@page` with `size` (named sizes, orientation),
 margins, `:first`/`:left`/`:right`/`:blank`/`:nth()` and named pages
@@ -305,9 +311,11 @@ or tiles; 1 to 16 bits; palette, gray, RGB, CMYK, alpha), WebP (lossy,
 lossless, alpha, first frame of animations; decoded exactly like
 libwebp) and SVG (shapes, paths, text, gradients, patterns, markers,
 masks, the `feOffset` and `feBlend` filters (the ones WeasyPrint
-supports), `use`/`symbol`, nested `svg`, clip paths, transforms, `<style>`,
-`<image>`, `tspan` with `x`/`y`/`dx`/`dy` lists and per-chunk
-`text-anchor`), with
+supports), `use`/`symbol`, nested `svg`, clip paths, transforms (with
+`transform-origin` and CSS transform functions), `<style>` (including
+`@font-face` rules), `<image>`, `tspan` with `x`/`y`/`dx`/`dy` lists and
+per-chunk `text-anchor`, gradients with `spreadMethod`, `fr` and stop
+opacities), with
 `object-fit`/`object-position`, `image-resolution` and
 `image-orientation` (EXIF orientation of JPEG, PNG and WebP images).
 An SVG image with a `viewBox` but no `width` or `height` has an
@@ -691,18 +699,17 @@ needing JavaScript excluded (757):
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `css/CSS2` | 5933 | 4609 (78%) | 4472 (75%) | 207 | 70 |
 | `css/css-break` | 1191 | 240 (20%) | 171 (14%) | 93 | 24 |
-| `css/css-flexbox` | 958 | 591 (62%) | 588 (61%) | 73 | 70 |
-| `css/css-images` | 425 | 228 (54%) | 107 (25%) | 127 | 6 |
+| `css/css-flexbox` | 958 | 593 (62%) | 588 (61%) | 75 | 70 |
+| `css/css-images` | 425 | 228 (54%) | 107 (25%) | 129 | 8 |
 | `css/css-multicol` | 404 | 130 (32%) | 119 (29%) | 21 | 10 |
 | `css/css-page` | 223 | 98 (44%) | 114 (51%) | 17 | 33 |
-| `css/css-sizing` | 572 | 149 (26%) | 138 (24%) | 18 | 7 |
+| `css/css-sizing` | 572 | 240 (42%) | 138 (24%) | 109 | 7 |
 | `css/css-text` | 1452 | 900 (62%) | 717 (49%) | 208 | 25 |
-| total | 11158 | 6945 (62%) | 6426 (58%) | 764 | 245 |
+| total | 11158 | 7038 (63%) | 6426 (58%) | 859 | 247 |
 
 Browsers pass most of these tests; many failures of both engines are
 features they do not support (vertical writing modes, `contain`,
-`aspect-ratio` on non-replaced boxes, `text-wrap: balance` in browsers'
-way...), and print reftests expect pages created by overflowing
+`text-wrap: balance` in browsers' way...), and print reftests expect pages created by overflowing
 absolutely positioned boxes, which neither engine does. WeasyPrint does
 not finish 54 tests in 20 seconds (fragmented grid and flex containers,
 floats and `box-decoration-break: clone` among them).

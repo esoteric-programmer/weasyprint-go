@@ -19,7 +19,19 @@ func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 	if res, ok := box.Style.Get(css.PImageResolution).(css.Number); ok && res > 0 && box.Image.SVG == nil {
 		iw, ih = iw/float64(res), ih/float64(res)
 	}
-	ratio := box.Image.Ratio()
+	ratio, explicit := replacedRatio(box)
+	// Sizes transferred through the ratio (the ratio of aspect-ratio
+	// applies to the box-sizing box).
+	toH := func(w float64) float64 { return w / ratio }
+	toW := func(h float64) float64 { return h * ratio }
+	if explicit {
+		toH = func(w float64) float64 { return ratioHeight(box, w, ratio) }
+		toW = func(h float64) float64 { return ratioWidth(box, h, ratio) }
+	}
+	if explicit && hasSize && iw > 0 {
+		// aspect-ratio overrides the natural ratio.
+		ih = toH(iw)
+	}
 	w, h := box.W, box.H
 	wAuto, hAuto := math.IsNaN(w), math.IsNaN(h)
 	switch {
@@ -28,15 +40,15 @@ func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 		case hasSize && iw > 0:
 			w, h = iw, ih
 		case iw > 0 && ratio > 0:
-			w, h = iw, iw/ratio
+			w, h = iw, toH(iw)
 		case ih > 0 && ratio > 0:
-			w, h = ih*ratio, ih
+			w, h = toW(ih), ih
 		case ratio > 0:
 			// An intrinsic ratio without an intrinsic size (an SVG image
 			// with only a viewBox): the width of a block in normal flow
 			// (CSS 2.1 §10.3.2), auto margins being 0.
 			w = math.Max(0, avail-nanTo0(box.ML)-nanTo0(box.MR)-box.PL-box.PR-box.BL-box.BR)
-			h = w / ratio
+			h = toH(w)
 		case iw > 0:
 			w, h = iw, 150
 		case ih > 0:
@@ -46,7 +58,7 @@ func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 		}
 	case wAuto:
 		if ratio > 0 {
-			w = h * ratio
+			w = toW(h)
 		} else if hasSize {
 			w = iw
 		} else {
@@ -54,7 +66,7 @@ func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 		}
 	case hAuto:
 		if ratio > 0 {
-			h = w / ratio
+			h = toH(w)
 		} else if hasSize {
 			h = ih
 		} else {
@@ -70,10 +82,10 @@ func (c *Context) replacedWidthHeightIn(box *Box, cbi cbInfo, avail float64) {
 		w = math.Max(minW, math.Min(maxW, w))
 		h = math.Max(minH, math.Min(maxH, h))
 		if wAuto && !hAuto && ratio > 0 {
-			w = math.Max(minW, math.Min(maxW, h*ratio))
+			w = math.Max(minW, math.Min(maxW, toW(h)))
 		}
 		if hAuto && !wAuto && ratio > 0 {
-			h = math.Max(minH, math.Min(maxH, w/ratio))
+			h = math.Max(minH, math.Min(maxH, toH(w)))
 		}
 	}
 	box.W, box.H = w, h

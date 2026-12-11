@@ -538,8 +538,10 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 					}
 				} else if b.Style.IsAuto(css.PHeight) {
 					h := lc - (b.MT + b.MB + b.PT + b.PB + b.BT + b.BB)
-					if h > b.H {
-						b.H = h
+					// (Items with an aspect ratio take the stretched size
+					// instead of the one given by their ratio.)
+					if h > b.H || aspectRatio(b) > 0 {
+						b.H = math.Max(0, h)
 					}
 				}
 			}
@@ -972,7 +974,7 @@ func (c *Context) layoutFlexItem(orig *Box, w, h float64, cbi cbInfo) *Box {
 			ww := b.W
 			c.replacedWidthHeight(b, cbi)
 			b.W = ww
-			if r := b.Image.Ratio(); r > 0 && b.Style.IsAuto(css.PHeight) {
+			if r, _ := replacedRatio(b); r > 0 && b.Style.IsAuto(css.PHeight) {
 				b.H = ww / r
 			}
 		}

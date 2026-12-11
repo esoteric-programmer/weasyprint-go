@@ -62,6 +62,9 @@ type Context struct {
 	// cellPageNotEmpty is set while table cells are split below other
 	// rows of their group on the page.
 	cellPageNotEmpty bool
+	// ratioSkip is the box whose content-based minimum width is being
+	// computed, without its aspect ratio.
+	ratioSkip *Box
 	// seededExcluded are the floats continued at the top of a page, by
 	// original box of the formatting context they were broken in.
 	seededExcluded map[*Box][]*Box

@@ -19,7 +19,9 @@ type SVG struct {
 	URL           string
 	IDs           map[string]*html.Node
 	Rules         []SVGRule
-	fetch         func(string) *Image
+	// FontFaces are the @font-face rules of its <style> elements.
+	FontFaces []*css.FontFaceRule
+	fetch     func(string) *Image
 }
 
 // SVGRule is a CSS rule of an SVG <style> element.
@@ -67,6 +69,11 @@ func ParseSVG(data []byte, url string) (*SVG, error) {
 			}
 			if strings.EqualFold(n.Tag, "style") {
 				for _, r := range css.ParseStylesheetRules(css.Tokenize(n.TextContent())) {
+					if r.AtKeyword == "font-face" {
+						if ff := css.ParseFontFace(r.Content, url); ff != nil {
+							s.FontFaces = append(s.FontFaces, ff)
+						}
+					}
 					if r.AtKeyword != "" {
 						continue
 					}

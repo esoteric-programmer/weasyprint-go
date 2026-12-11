@@ -261,6 +261,19 @@ func (c *Cache) GetOriented(url string, o Orientation) *Image {
 	return r
 }
 
+// SVGs returns the SVG images of the cache.
+func (c *Cache) SVGs() []*SVG {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*SVG
+	for _, im := range c.images {
+		if im != nil && im.SVG != nil {
+			out = append(out, im.SVG)
+		}
+	}
+	return out
+}
+
 // Prefetch loads images ahead of Get: they are fetched in the calling
 // goroutine (fetchers need not be safe for concurrent use) and decoded in
 // parallel. Errors are reported when Get asks for the image.
