@@ -18,7 +18,7 @@ func (c *Context) columnsLayout(box *Box, bottomSpace float64, skip Skip, cbi cb
 	abs, fixed *absList, adjoining []float64) blockResult {
 	// Positioned multi-column containers are the containing block of
 	// their absolutely positioned descendants.
-	if box.Style.Kw(css.PPosition) != "static" || box.Style.Transforms() != nil {
+	if box.Style.Kw(css.PPosition) != "static" || box.Style.Transforms() != nil || box.Style.Filters() != nil {
 		own := &absList{}
 		res := c.columnsLayoutIn(box, bottomSpace, skip, cbi, pageIsEmpty, own, fixed, adjoining)
 		if res.box != nil {

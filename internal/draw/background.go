@@ -180,10 +180,6 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 		return
 	}
 	clips, _ := s.Get(css.PBackgroundClip).([]string)
-	origins, _ := s.Get(css.PBackgroundOrigin).([]string)
-	repeats, _ := s.Get(css.PBackgroundRepeat).([]css.Repeat)
-	positions, _ := s.Get(css.PBackgroundPosition).([]css.Position)
-	sizes, _ := s.Get(css.PBackgroundSize).([]css.BgSize)
 	attachments, _ := s.Get(css.PBackgroundAttachment).([]string)
 	n := len(imgs)
 	clipOf := func(i int) (rect, [4][2]float64) {
@@ -205,7 +201,22 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 		cv.c.Fill()
 		cv.c.Restore()
 	}
-	for i := n - 1; i >= 0; i-- {
+	cv.drawLayers(s, b, layerProps{css.PBackgroundImage, css.PBackgroundOrigin, css.PBackgroundRepeat, css.PBackgroundPosition, css.PBackgroundSize},
+		attachments, clipOf)
+}
+
+// layerProps are the properties of background or mask layers.
+type layerProps struct{ image, origin, repeat, position, size css.PropID }
+
+// drawLayers draws the image layers of a background or mask. clipOf returns
+// the painting area of a layer.
+func (cv *canvas) drawLayers(s *css.Style, b *layout.Box, props layerProps, attachments []string, clipOf func(i int) (rect, [4][2]float64)) {
+	imgs, _ := s.Get(props.image).([]css.Value)
+	origins, _ := s.Get(props.origin).([]string)
+	repeats, _ := s.Get(props.repeat).([]css.Repeat)
+	positions, _ := s.Get(props.position).([]css.Position)
+	sizes, _ := s.Get(props.size).([]css.BgSize)
+	for i := len(imgs) - 1; i >= 0; i-- {
 		im := imgs[i]
 		if k, ok := im.(css.Keyword); ok && k == "none" {
 			continue
@@ -215,10 +226,6 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 			continue
 		}
 		origin := boxRect(b, layerValue(origins, i))
-		if area != nil && page != nil {
-			// Canvas background: positioned against the root box.
-			origin = boxRect(b, layerValue(origins, i))
-		}
 		if layerValue(attachments, i) == "fixed" && cv.pageBox != nil {
 			// Fixed backgrounds are positioned against the page area (the
 			// whole page for the page background), like in WeasyPrint.
@@ -375,6 +382,12 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 	if len(g.Stops) == 0 || rc.w <= 0 || rc.h <= 0 {
 		return
 	}
+	if len(cv.filters) > 0 {
+		g = cv.filterGradient(g)
+		defer func(saved []colorFilter) { cv.filters = saved }(cv.filters)
+		cv.filters = nil
+	}
+	cv.r.rgbColors = true
 	cv.c.Save()
 	cv.c.Rect(rc.x, rc.y, rc.w, rc.h)
 	cv.c.Clip()
@@ -639,6 +652,7 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 // softMask returns the name of a graphics state whose luminosity soft mask
 // paints the given gray shading, in the current coordinates.
 func (cv *canvas) softMask(shading pdf.Dict) string {
+	cv.r.transparency = true
 	content := pdf.NewContent(cv.r.opts.Compress)
 	content.ShFill("Sh0")
 	content.Dict = pdf.Dict{

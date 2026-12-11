@@ -154,6 +154,35 @@ func resolveLine(start, end css.GridLine, explicit int, areas *css.GridAreas, is
 	return 0, span, false
 }
 
+// distributeTracks returns the offset of the first track and the space added
+// to the gaps between tracks by justify-content or align-content, when the
+// tracks are smaller than the container (CSS Grid §10.5).
+func distributeTracks(tracks []*track, size, gap float64, align string) (start, between float64) {
+	n := float64(len(tracks))
+	free := size - gap*(n-1)
+	for _, t := range tracks {
+		free -= t.base
+	}
+	if n == 0 || free <= 1e-6 || math.IsInf(free, 1) {
+		return 0, 0
+	}
+	switch align {
+	case "center":
+		return free / 2, 0
+	case "end", "flex-end", "right":
+		return free, 0
+	case "space-between":
+		if n > 1 {
+			return 0, free / (n - 1)
+		}
+	case "space-around":
+		return free / n / 2, free / n
+	case "space-evenly":
+		return free / (n + 1), free / (n + 1)
+	}
+	return 0, 0
+}
+
 func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, cbi cbInfo, pageIsEmpty bool, abs, fixed *absList) blockResult {
 	c.createBFC()
 	resolvePercentages(box, cbi.W)
@@ -170,7 +199,7 @@ func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	}
 	box.MT, box.MB = nanTo0(box.MT), nanTo0(box.MB)
 	s := box.Style
-	specH := specifiedHeight(box, cbi)
+	specH := containerHeight(box, cbi)
 	colGap, rowGap := 0.0, 0.0
 	if l, ok := s.Get(css.PColumnGap).(css.Length); ok {
 		colGap = l.Resolve(box.W)
@@ -351,7 +380,9 @@ func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		it.maxW = c.maxContent(b, true)
 	}
 	sizeTracks(cols, items, box.W, colGap, true, s.Kw(css.PJustifyContent))
-	pos := box.ContentX()
+	colStart, colBetween := distributeTracks(cols, box.W, colGap, s.Kw(css.PJustifyContent))
+	colGap += colBetween
+	pos := box.ContentX() + colStart
 	for i, t := range cols {
 		t.pos = pos
 		pos += t.base
@@ -407,7 +438,12 @@ func (c *Context) gridLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		availH = math.Inf(1)
 	}
 	sizeTracks(rows, rowItems, availH, rowGap, false, s.Kw(css.PAlignContent))
-	pos = box.ContentY()
+	rowStart, rowBetween := 0.0, 0.0
+	if !math.IsNaN(specH) && (math.IsInf(c.PageBottom, 1) || box.ContentY()+specH <= c.PageBottom-bottomSpace-box.PB-box.BB) && skip == nil {
+		rowStart, rowBetween = distributeTracks(rows, specH, rowGap, s.Kw(css.PAlignContent))
+	}
+	rowGap += rowBetween
+	pos = box.ContentY() + rowStart
 	for i, t := range rows {
 		t.pos = pos
 		pos += t.base

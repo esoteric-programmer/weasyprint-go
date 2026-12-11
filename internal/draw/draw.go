@@ -131,6 +131,11 @@ type Renderer struct {
 	// EPS images: form XObjects and shadings.
 	epsForms   map[*images.Image]*epsForm
 	psShadings map[*ps.Shading]pdf.Ref
+	// derived are the filtered and blurred versions of images.
+	derived map[derivedKey]*images.Image
+	// rgbColors and transparency are set when the document uses DeviceRGB
+	// colors or images, and transparency (for PDF/X).
+	rgbColors, transparency bool
 }
 
 // Write renders pages to w as a PDF file.
@@ -288,6 +293,7 @@ func (r *Renderer) addOutputIntent(catalog pdf.Dict) {
 	case profiles["device-cmyk"] != nil:
 		p = profiles["device-cmyk"]
 	}
+	r.checkPDFX(p)
 	if p == nil {
 		return
 	}
@@ -301,6 +307,30 @@ func (r *Renderer) addOutputIntent(catalog pdf.Dict) {
 		"OutputConditionIdentifier": pdf.String(p.Name), "Info": pdf.String(p.Name),
 		"DestOutputProfile": profile,
 	}}
+}
+
+// checkPDFX warns about what makes a PDF/X file invalid: PDF/X needs an
+// output intent, and colors are not converted to its color space. p is the
+// profile of the output intent, or nil.
+func (r *Renderer) checkPDFX(p *ColorProfile) {
+	v, ok := Variants[r.opts.Variant]
+	if !ok || v.Family != "x" {
+		return
+	}
+	name := strings.ToUpper(r.opts.Variant)
+	if p == nil {
+		r.warn("PDF/X: the file is not valid " + name + " without output intent: add the ICC profile of the printing condition, " +
+			"with @color-profile device-cmyk { src: url(profile.icc) }")
+	}
+	// PDF/X-1a only allows CMYK, gray and spot colors; the others allow
+	// device colors matching the output intent.
+	if r.rgbColors && (v.Part == 1 || p == nil || p.Components != 3) {
+		r.warn("PDF/X: the file is not valid " + name + " because it has RGB colors or images, which are not converted: " +
+			"use device-cmyk() colors and CMYK images")
+	}
+	if r.transparency && v.Part < 4 {
+		r.warn("PDF/X: the file is not valid " + name + " because it has transparency: use pdf/x-4")
+	}
 }
 
 func (r *Renderer) infoDict() pdf.Dict {
@@ -470,9 +500,21 @@ type canvas struct {
 	stateIDs map[string]string
 	page     int
 	height   float64
+	// filters are the color filters applied to what is drawn, outermost
+	// first, and blur the standard deviation of its Gaussian blur.
+	filters []colorFilter
+	blur    float64
+	// unitClips are the boxes clipping the painting units outside of the
+	// clips of their ancestors (see collectUnits).
+	unitClips map[*layout.Box][]*layout.Box
+	// shadow is set while a drop-shadow() is drawn.
+	shadow bool
 }
 
 func (cv *canvas) alphaState(fill, stroke float64) string {
+	if fill < 1 || stroke < 1 {
+		cv.r.transparency = true
+	}
 	key := fmt.Sprintf("%.4f/%.4f", fill, stroke)
 	if n, ok := cv.stateIDs[key]; ok {
 		return n
@@ -484,7 +526,9 @@ func (cv *canvas) alphaState(fill, stroke float64) string {
 }
 
 func (cv *canvas) setFill(col css.Color) {
+	col = cv.filterColor(col)
 	if !cv.setSpecialColor(col, false) {
+		cv.r.rgbColors = true
 		cv.c.SetFillRGB(col.R, col.G, col.B)
 	}
 	if col.A < 1 {
@@ -493,7 +537,9 @@ func (cv *canvas) setFill(col css.Color) {
 }
 
 func (cv *canvas) setStroke(col css.Color) {
+	col = cv.filterColor(col)
 	if !cv.setSpecialColor(col, true) {
+		cv.r.rgbColors = true
 		cv.c.SetStrokeRGB(col.R, col.G, col.B)
 	}
 	if col.A < 1 {
@@ -750,7 +796,7 @@ func createsStackingContext(b *layout.Box) bool {
 	if b.Style == nil || b.Kind == layout.KText || b.Kind == layout.KLine {
 		return false
 	}
-	if b.Style.Opacity() < 1 || b.Style.Transforms() != nil || hasMaskBorder(b) {
+	if b.Style.Opacity() < 1 || b.Style.Transforms() != nil || b.Style.Filters() != nil || hasMaskBorder(b) || hasMask(b) {
 		return true
 	}
 	pos := b.Style.Kw(css.PPosition)
@@ -779,6 +825,14 @@ func zIndex(b *layout.Box) int {
 func (cv *canvas) paintUnit(b *layout.Box) {
 	if b.Style == nil {
 		return
+	}
+	if clips := cv.unitClips[b]; len(clips) > 0 {
+		cv.c.Save()
+		defer cv.c.Restore()
+		for _, a := range clips {
+			pathRounded(cv.c, paddingRect(a), innerRadii(a, outerRadii(a)))
+			cv.c.Clip()
+		}
 	}
 	op := b.Style.Opacity()
 	if op <= 0 {
@@ -818,13 +872,15 @@ func (cv *canvas) paintUnit(b *layout.Box) {
 		cv.c.Save()
 		cv.c.Transform(tr[0], tr[1], tr[2], tr[3], tr[4], tr[5])
 	}
+	// Filters are applied before masks, then opacity (Masking 1 §2.2).
+	content := func() { cv.paintFiltered(b, b.Style.Filters(), func() { cv.paintLayers(b, false) }) }
 	if mask := cv.maskBorderState(b); mask != "" {
 		cv.c.Save()
 		cv.c.SetState(mask)
-		cv.paintLayers(b, false)
+		cv.paintMasked(b, content)
 		cv.c.Restore()
 	} else {
-		cv.paintLayers(b, false)
+		cv.paintMasked(b, content)
 	}
 	if tr != nil {
 		cv.c.Restore()
@@ -847,7 +903,7 @@ func (cv *canvas) paintLayers(root *layout.Box, isPage bool) {
 	// descendants belong to the enclosing stacking context (CSS 2.1
 	// Appendix E), which collects them.
 	if isPage || isPositioned(root) || createsStackingContext(root) {
-		cv.collectUnits(root, true, &neg, &zero, &pos)
+		cv.collectUnits(root, true, !isPage, nil, &neg, &zero, &pos)
 	}
 	sort.SliceStable(neg, func(i, j int) bool { return zIndex(neg[i]) < zIndex(neg[j]) })
 	sort.SliceStable(pos, func(i, j int) bool { return zIndex(pos[i]) < zIndex(pos[j]) })
@@ -868,10 +924,20 @@ func (cv *canvas) paintLayers(root *layout.Box, isPage bool) {
 	cv.paintOutlines(root, true)
 }
 
-// collectUnits collects positioned descendants and stacking contexts.
-func (cv *canvas) collectUnits(b *layout.Box, isRoot bool, neg, zero, pos *[]*layout.Box) {
+// collectUnits collects positioned descendants and stacking contexts. chain
+// are the boxes clipping their overflow from the root (if clipRoot) to b.
+//
+// Boxes that are only units because of filter or mask-image stay clipped by
+// these boxes, as they are in their normal flow.
+func (cv *canvas) collectUnits(b *layout.Box, isRoot, clipRoot bool, chain []*layout.Box, neg, zero, pos *[]*layout.Box) {
 	if !isRoot {
 		if isPositioned(b) || createsStackingContext(b) {
+			if len(chain) > 0 && !isPositioned(b) && (b.Style.Filters() != nil || hasMask(b)) {
+				if cv.unitClips == nil {
+					cv.unitClips = map[*layout.Box][]*layout.Box{}
+				}
+				cv.unitClips[b] = chain
+			}
 			z := zIndex(b)
 			switch {
 			case z < 0:
@@ -884,11 +950,14 @@ func (cv *canvas) collectUnits(b *layout.Box, isRoot bool, neg, zero, pos *[]*la
 			return
 		}
 	}
+	if clips(b) && (!isRoot || clipRoot) {
+		chain = append(chain[:len(chain):len(chain)], b)
+	}
 	for _, ch := range b.Children {
-		cv.collectUnits(ch, false, neg, zero, pos)
+		cv.collectUnits(ch, false, clipRoot, chain, neg, zero, pos)
 	}
 	if b.Marker != nil {
-		cv.collectUnits(b.Marker, false, neg, zero, pos)
+		cv.collectUnits(b.Marker, false, clipRoot, chain, neg, zero, pos)
 	}
 }
 
@@ -1095,7 +1164,7 @@ func (cv *canvas) backgroundAndBorder(b *layout.Box) {
 		cv.drawReplaced(b)
 	}
 	// Links.
-	if b.Link != nil {
+	if b.Link != nil && !cv.shadow {
 		cv.addLink(b)
 	}
 }

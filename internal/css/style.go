@@ -294,6 +294,23 @@ func (s *Style) BookmarkLevel() int {
 	return 0
 }
 
+// Filters returns the list of filter functions.
+func (s *Style) Filters() []FilterFunc {
+	f, _ := s.vals[PFilter].([]FilterFunc)
+	return f
+}
+
+// HasMask reports whether the style has a mask-image.
+func (s *Style) HasMask() bool {
+	imgs, _ := s.vals[PMaskImage].([]Value)
+	for _, im := range imgs {
+		if k, ok := im.(Keyword); !ok || k != "none" {
+			return true
+		}
+	}
+	return false
+}
+
 // Transforms returns the transform list.
 func (s *Style) Transforms() []Transform {
 	if t, ok := s.vals[PTransform].([]Transform); ok {

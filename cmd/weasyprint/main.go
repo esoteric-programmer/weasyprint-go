@@ -199,9 +199,6 @@ func main() {
 	if err != nil {
 		fail(1, err)
 	}
-	if *baseURL != "" && input != "-" && !strings.Contains(input, "://") {
-		doc.BaseURL = *baseURL
-	}
 	doc.MediaType = *media
 	doc.URLFetcher = fetcher
 	opts := &weasyprint.Options{PresentationalHints: *hints, Uncompressed: *uncompressed}
@@ -324,6 +321,7 @@ func main() {
 		seen := map[string]bool{}
 		opts.Warn = func(msg string) {
 			if (strings.HasPrefix(msg, "Failed") || strings.HasPrefix(msg, "Missing required") ||
+				strings.HasPrefix(msg, "PDF/X") ||
 				strings.Contains(msg, "no required alt")) && !seen[msg] {
 				seen[msg] = true
 				fmt.Fprintln(os.Stderr, "ERROR:", msg)

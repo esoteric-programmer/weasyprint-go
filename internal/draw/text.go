@@ -128,7 +128,8 @@ func (cv *canvas) drawGlyphs(runes []rune, glyphs []text.Glyph, advances []float
 		cv.c.SetTextMatrix(1, 0, skew, -1, r.x, y+r.y)
 		if r.face.SynthBold {
 			cv.c.SetTextRender(2)
-			cv.c.SetStrokeRGB(color.R, color.G, color.B)
+			stroke := cv.filterColor(color)
+			cv.c.SetStrokeRGB(stroke.R, stroke.G, stroke.B)
 			cv.c.SetLineWidth(r.size * 0.035)
 		} else {
 			cv.c.SetTextRender(0)

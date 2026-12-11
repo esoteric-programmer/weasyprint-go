@@ -203,9 +203,12 @@ func (c *Context) floatLayoutSkip(box *Box, cb *Box, cbi cbInfo, abs, fixed *abs
 			c.tableWrapperWidth(box, cbi)
 		}
 		var res blockResult
-		if box.Kind == KFlex {
+		switch box.Kind {
+		case KFlex:
 			res = c.flexLayout(box, bottomSpace, skip, cb, cbi, true, abs, fixed)
-		} else {
+		case KGrid:
+			res = c.gridLayout(box, bottomSpace, skip, cb, cbi, true, abs, fixed)
+		default:
 			res = c.blockContainerLayout(box, bottomSpace, skip, true, abs, fixed, nil, false, cbi)
 		}
 		nb = res.box

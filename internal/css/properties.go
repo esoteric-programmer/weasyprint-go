@@ -1260,7 +1260,16 @@ var (
 	PBackgroundSize       = def("background-size", false, []BgSize{{W: Keyword("auto"), H: Keyword("auto")}}, parseBgSize)
 	PBackgroundClip       = def("background-clip", false, []string{"border-box"}, parseKwList("border-box", "padding-box", "content-box", "text"))
 	PBackgroundOrigin     = def("background-origin", false, []string{"padding-box"}, parseKwList("border-box", "padding-box", "content-box"))
-	PBoxShadow            = def("box-shadow", false, Keyword("none"), parseShadows)
+	// Like background layers, with other initial boxes.
+	PMaskImage    = def("mask-image", false, []Value{Keyword("none")}, parseBgImage)
+	PMaskRepeat   = def("mask-repeat", false, []Repeat{{"repeat", "repeat"}}, parseBgRepeat)
+	PMaskPosition = def("mask-position", false, []Position{{"left", Percent(0), "top", Percent(0)}}, parsePositionList)
+	PMaskSize     = def("mask-size", false, []BgSize{{W: Keyword("auto"), H: Keyword("auto")}}, parseBgSize)
+	PMaskClip     = def("mask-clip", false, []string{"border-box"}, parseKwList("border-box", "padding-box", "content-box", "no-clip"))
+	PMaskOrigin   = def("mask-origin", false, []string{"border-box"}, parseKwList("border-box", "padding-box", "content-box"))
+	PMaskMode     = def("mask-mode", false, []string{"match-source"}, parseKwList("match-source", "alpha", "luminance"))
+	PFilter       = def("filter", false, Keyword("none"), parseFilter)
+	PBoxShadow    = def("box-shadow", false, Keyword("none"), parseShadows)
 
 	PFontFamily            = def("font-family", true, []string{"serif"}, parseFontFamily)
 	PFontSize              = def("font-size", true, Px(16), parseFontSize)

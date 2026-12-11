@@ -38,7 +38,7 @@ func newTagState(pages int) *tagState {
 // marked draws f in a marked-content sequence tagged for box b.
 func (cv *canvas) marked(b *layout.Box, tag string, f func()) {
 	t := cv.r.tags
-	if t == nil {
+	if t == nil || cv.shadow {
 		f()
 		return
 	}
@@ -52,7 +52,7 @@ func (cv *canvas) marked(b *layout.Box, tag string, f func()) {
 
 // artifact draws f as an artifact (decorations not part of the content).
 func (cv *canvas) artifact(f func()) {
-	if cv.r.tags == nil {
+	if cv.r.tags == nil || cv.shadow {
 		f()
 		return
 	}

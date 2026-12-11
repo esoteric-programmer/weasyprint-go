@@ -541,7 +541,7 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		posY = box.ContentY()
 	}
 	posX := box.ContentX()
-	isCB := box.Style.Kw(css.PPosition) != "static" || box.Style.Transforms() != nil
+	isCB := box.Style.Kw(css.PPosition) != "static" || box.Style.Transforms() != nil || box.Style.Filters() != nil
 	if isCB {
 		abs = &absList{}
 	}

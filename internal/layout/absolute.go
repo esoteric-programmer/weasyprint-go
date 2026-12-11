@@ -152,6 +152,9 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 	case box.Kind == KFlex:
 		res := c.flexLayout(box, math.Inf(-1), nil, cb, cbi, true, &absList{}, fixed)
 		nb = res.box
+	case box.Kind == KGrid:
+		res := c.gridLayout(box, math.Inf(-1), nil, cb, cbi, true, &absList{}, fixed)
+		nb = res.box
 	default:
 		// Like WeasyPrint, absolutely positioned boxes placed from their
 		// top in the page flow are split at the page end and continued
