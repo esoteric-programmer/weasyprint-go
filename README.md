@@ -368,7 +368,10 @@ here:
 
 * Text: the complex shapers of Indic, Southeast Asian and other scripts
   (their reordering and syllable-based features; the OpenType features
-  of their fonts are applied like for simple scripts),
+  of their fonts are applied like for simple scripts), line breaking
+  between the words of Thai, Lao, Khmer and Myanmar text, which has no
+  spaces (Pango finds the words with dictionaries; here such text only
+  breaks at spaces),
   hyphenation that changes letters (Hungarian "asz-szony"; see
   "Hyphenation that changes letters" below).
 
