@@ -50,8 +50,8 @@ type Context struct {
 	Hyphens *hyphen.Set
 
 	// Block formatting contexts: stack of excluded shapes (floats).
-	excluded    []*Box
-	bfcStack    []bfcFrame
+	excluded []*Box
+	bfcStack []bfcFrame
 	// curBFC is the block container establishing the current block
 	// formatting context (nil for the page root and for other contexts),
 	// opaqueBFC the number of enclosing contexts that are not established
@@ -68,10 +68,10 @@ type Context struct {
 	// Floats of the root formatting context broken at the end of a page,
 	// continued on the next one.
 	brokenFloats []*brokenFloat
-	PageBottom  float64
-	PageTop     float64 // top of the page content area
-	PageIndex   int     // 0-based index of the page being laid out
-	forcedBreak bool
+	PageBottom   float64
+	PageTop      float64 // top of the page content area
+	PageIndex    int     // 0-based index of the page being laid out
+	forcedBreak  bool
 
 	// Running elements and string sets seen so far, by name.
 	Running        map[string][]*runningEntry
