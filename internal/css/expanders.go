@@ -40,6 +40,14 @@ var aliases = map[string]string{
 	"-weasy-anchor":              "anchor",
 	"-weasy-string-set":          "string-set",
 	"-weasy-text-align-last":     "text-align-last",
+	"-webkit-filter":             "filter",
+	"-webkit-mask":               "mask",
+	"-webkit-mask-image":         "mask-image",
+	"-webkit-mask-repeat":        "mask-repeat",
+	"-webkit-mask-position":      "mask-position",
+	"-webkit-mask-size":          "mask-size",
+	"-webkit-mask-clip":          "mask-clip",
+	"-webkit-mask-origin":        "mask-origin",
 	"-webkit-print-color-adjust": "",
 	"print-color-adjust":         "",
 	"color-adjust":               "",
@@ -545,6 +553,8 @@ func init() {
 	})
 	bgLonghands := []PropID{PBackgroundColor, PBackgroundImage, PBackgroundRepeat, PBackgroundAttachment, PBackgroundPosition, PBackgroundSize, PBackgroundClip, PBackgroundOrigin}
 	shorthand("background", bgLonghands, expandBackground)
+	shorthand("mask", []PropID{PMaskImage, PMaskRepeat, PMaskPosition, PMaskSize, PMaskClip, PMaskOrigin, PMaskMode,
+		PMaskBorderSource, PMaskBorderSlice, PMaskBorderWidth, PMaskBorderOutset, PMaskBorderRepeat, PMaskBorderMode}, expandMask)
 	shorthand("bleed", []PropID{PBleedTop, PBleedRight, PBleedBottom, PBleedLeft}, expandFour([]PropID{PBleedTop, PBleedRight, PBleedBottom, PBleedLeft}, lengthKw(true, false, "auto")))
 }
 

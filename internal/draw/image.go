@@ -88,8 +88,14 @@ func (r *Renderer) writeImages() {
 		obj, smask := r.imageObject(r.imgOrder[i], interps[i], ratios[i])
 		results[i] = result{obj, smask}
 	})
+	for _, res := range results {
+		if cs := res.obj.Dict["ColorSpace"]; cs != nil && cs != pdf.Name("DeviceCMYK") && cs != pdf.Name("DeviceGray") {
+			r.rgbColors = true
+		}
+	}
 	for i, im := range r.imgOrder {
 		if results[i].smask != nil {
+			r.transparency = true
 			results[i].obj.Dict["SMask"] = r.doc.Add(results[i].smask)
 		}
 		r.doc.Set(r.imgRefs[im], results[i].obj)
@@ -381,9 +387,16 @@ func (cv *canvas) paintImage(im *images.Image, x, y, w, h float64) {
 		return
 	}
 	if im.EPS != nil {
+		if len(cv.filters) > 0 {
+			cv.r.warn("Filters are not supported for EPS image " + im.URL)
+			if cv.shadow {
+				return
+			}
+		}
 		cv.drawEPS(im, x, y, w, h)
 		return
 	}
+	im = cv.filteredImage(im)
 	// Like WeasyPrint, only images with image-rendering: auto are
 	// interpolated.
 	interpolate := cv.imageRendering == "" || cv.imageRendering == "auto"
@@ -441,6 +454,10 @@ func (cv *canvas) drawReplacedContent(b *layout.Box) {
 	}
 	if pos.YOrigin == "bottom" {
 		py = cr.h - h - py
+	}
+	if cv.blur > 0 {
+		cv.paintBlurred(b.Image, rect{cr.x + px, cr.y + py, w, h}, cr, radiiFor(b, "content-box"))
+		return
 	}
 	cv.c.Save()
 	pathRounded(cv.c, cr, radiiFor(b, "content-box"))

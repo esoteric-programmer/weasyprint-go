@@ -658,6 +658,16 @@ func (ctx *computeCtx) computeLengths(v Value) Value {
 			out[i] = s
 		}
 		return out
+	case []FilterFunc:
+		out := make([]FilterFunc, len(v))
+		for i, f := range v {
+			if f.Name == "drop-shadow" {
+				f.Shadow = ctx.computeLengths([]Shadow{f.Shadow}).([]Shadow)[0]
+			}
+			f.Blur = ctx.length(f.Blur, fs)
+			out[i] = f
+		}
+		return out
 	case []Value:
 		out := make([]Value, len(v))
 		for i, x := range v {

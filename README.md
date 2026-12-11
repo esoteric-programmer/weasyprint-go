@@ -208,6 +208,20 @@ linear/radial/repeating gradients (with color hints and transparency),
   min/max sizes, `overflow` clipping, `clip`, `text-overflow: ellipsis`,
   `line-clamp` (`max-lines`, `continue: discard`, `block-ellipsis`),
   `box-shadow`, `border-image`, `mask-border`, `box-decoration-break`.
+* `mask-image` and the other `mask-*` properties (images and gradients,
+  alpha and luminance masks; layers are always added, `mask-composite`
+  and references to SVG masks are not supported). Masks are PDF soft
+  masks: gradients stay vector graphics.
+* `filter` with all filter functions (not `url()`), without rasterizing
+  text and vector graphics: the color functions (`brightness()`,
+  `contrast()`, `grayscale()`, `hue-rotate()`, `invert()`, `saturate()`,
+  `sepia()`) change the colors written to the PDF file and the pixels of
+  images, and `drop-shadow()` draws the element a second time in the
+  color of the shadow. `blur()` and blurred drop shadows only work on
+  raster images (`<img>`) without background, border and box shadow;
+  elsewhere they are ignored with a warning. Gradients are filtered at
+  their color stops, and colors in other color spaces (such as CMYK)
+  become RGB.
 * Logical properties (`margin-block`, `padding-inline`, `inset-inline`,
   `inline-size`, `border-block-*`, logical radii…), resolved with
   `direction`.
@@ -303,9 +317,17 @@ CID-keyed CJK fonts) with `ToUnicode` maps for text extraction, JPEG
 pass-through, PNG/GIF with alpha, internal and external links,
 named destinations, bookmarks (`bookmark-level`, `bookmark-label`,
 `bookmark-state`), document information dictionary and XMP metadata,
-PDF/A, PDF/UA and PDF/X variants, tagged PDF, form fields, attachments
+PDF/A, PDF/UA and PDF/X variants (see below), tagged PDF, form fields, attachments
 (`<link rel=attachment>`, `<a rel=attachment>`, `--attachment`), output
 intents (`srgb` or `@color-profile`), compressed object streams.
+
+PDF/X files are only valid with an output intent, the ICC profile of the
+printing condition, given by a rule such as `@color-profile device-cmyk {
+src: url(profile.icc) }`. RGB colors and images are not converted to
+CMYK: use `device-cmyk()` colors and CMYK images. A missing output
+intent, RGB content that doesn't match it, and transparency in PDF/X-1a
+and PDF/X-3 files are reported as errors by the command line (and passed
+to `Options.Warn`); the file is written anyway.
 
 **Images**: PNG, JPEG, GIF, BMP (including RLE and bit fields), TIFF
 (uncompressed, PackBits, LZW, Deflate, JPEG, CCITT Group 3/4 fax; strips
@@ -408,7 +430,8 @@ widths, `overflow: clip`, `word-break: keep-all`,
 words of Lao, Khmer and Burmese text, `place-items`/
 `place-content`, grid templates with named areas, the `:required`,
 `:optional`, `:read-only`, `:read-write`, `:placeholder-shown`,
-`:default` and `:indeterminate` selectors, the `--page-size`
+`:default` and `:indeterminate` selectors, `filter`, `mask-image`, the
+`--page-size`
 option, gzip-compressed (SVGZ) images, WOFF2 font collections, the
 functions of `font-variant-alternates` (`stylistic()`, `styleset()`,
 `character-variant()`, `swash()`, `ornaments()`, `annotation()`) with

@@ -269,6 +269,24 @@ func specifiedHeight(b *Box, cb cbInfo) float64 {
 	return math.Max(0, l.Resolve(cb.H)-boxSizingHeight(b))
 }
 
+// containerHeight returns the definite content height of a flex or grid
+// container, or NaN: the specified one or, for an absolutely positioned
+// container with an auto height, the one given by its top and bottom
+// offsets (CSS Positioned Layout 3 §4: such a box is stretched, and its
+// size is definite). cb is the containing block of the container.
+func containerHeight(b *Box, cb cbInfo) float64 {
+	h := specifiedHeight(b, cb)
+	if !math.IsNaN(h) || !b.Style.IsAuto(css.PHeight) || !b.IsAbsolutelyPositioned() {
+		return h
+	}
+	top, tok := lengthOrAuto(b.Style, css.PTop, cb.H)
+	bottom, bok := lengthOrAuto(b.Style, css.PBottom, cb.H)
+	if !tok || !bok {
+		return h
+	}
+	return math.Max(0, cb.H-top-bottom-nanTo0(b.MT)-nanTo0(b.MB)-b.PT-b.PB-b.BT-b.BB)
+}
+
 func minMaxWidth(b *Box, cbWidth float64) (float64, float64) {
 	min := 0.0
 	if v, ok := lengthOrAuto(b.Style, css.PMinWidth, cbWidth); ok {

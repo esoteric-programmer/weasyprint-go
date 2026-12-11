@@ -874,6 +874,10 @@ func (sr *svgRenderer) paintGradient(v string, segs []images.PathSeg, st svgStyl
 	if last := stops[len(stops)-1]; last.off < 1 {
 		stops = append(stops, gradStop{1, last.color})
 	}
+	stops = append([]gradStop{}, stops...)
+	for i := range stops {
+		stops[i].color = sr.cv.filterColor(stops[i].color)
+	}
 	// function returns the stitching function of the stops, with the
 	// colors given by col.
 	function := func(col func(css.Color) []float64) any {
@@ -911,6 +915,7 @@ func (sr *svgRenderer) paintGradient(v string, segs []images.PathSeg, st svgStyl
 		return pdf.Dict{"FunctionType": 3, "Domain": []float64{tMin, tMax}, "Functions": fns, "Bounds": bounds, "Encode": encode}
 	}
 	domain := []float64{tMin, tMax}
+	sr.cv.r.rgbColors = true
 	sh := pdf.Dict{"ShadingType": shType, "ColorSpace": pdf.Name("DeviceRGB"), "Coords": coords,
 		"Function": function(func(c css.Color) []float64 { return []float64{c.R, c.G, c.B} }), "Extend": pdf.Array{true, true}, "Domain": domain}
 	sameAlpha := true

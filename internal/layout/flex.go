@@ -69,7 +69,7 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 		blockLevelWidth(box, cbi.W, true, cbi.Style)
 	}
 	box.MT, box.MB = nanTo0(box.MT), nanTo0(box.MB)
-	specH := specifiedHeight(box, cbi)
+	specH := containerHeight(box, cbi)
 	column := isColumn(box.Style)
 	dir := box.Style.Kw(css.PFlexDirection)
 	reverse := dir == "row-reverse" || dir == "column-reverse"
@@ -252,6 +252,10 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	for i, line := range lines {
 		for _, it := range line {
 			lineCross[i] = math.Max(lineCross[i], it.cross)
+		}
+		if !column {
+			above, below := flexBaseline(line, box)
+			lineCross[i] = math.Max(lineCross[i], above+below)
 		}
 	}
 	crossSize := 0.0
@@ -505,6 +509,10 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 				order[i] = line[len(line)-1-i]
 			}
 		}
+		above, below := 0.0, 0.0
+		if !column {
+			above, below = flexBaseline(line, box)
+		}
 		pos := start
 		for _, it := range order {
 			b := it.laid
@@ -545,7 +553,12 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 					}
 				}
 			}
-			if wrapReverse {
+			switch {
+			case align == "baseline" && !column && wrapReverse:
+				off = lc - below - itemBaseline(b)
+			case align == "baseline" && !column:
+				off = above - itemBaseline(b)
+			case wrapReverse:
 				off = lc - itemCross - off
 			}
 			if column {
@@ -610,6 +623,39 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 	return blockResult{box: nb, next: np, resume: resume}
 }
 
+// flexBaseline returns the largest distances of the shared baseline of the
+// baseline-aligned items of a row flex line to the top and bottom of their
+// margin boxes (CSS Flexbox §8.3), or zeros without such items.
+func flexBaseline(line []*flexItem, box *Box) (above, below float64) {
+	// (Negative distances are possible: baselines can be outside of items.)
+	above, below = math.Inf(-1), math.Inf(-1)
+	for _, it := range line {
+		if it.laid == nil || flexAlign(it.laid, box) != "baseline" {
+			continue
+		}
+		if a, b := mainAutoMargins(it.laid, true); a || b {
+			continue // auto margins take precedence
+		}
+		y := itemBaseline(it.laid)
+		above = math.Max(above, y)
+		below = math.Max(below, it.laid.MarginHeight()-y)
+	}
+	if math.IsInf(above, -1) {
+		return 0, 0
+	}
+	return above, below
+}
+
+// itemBaseline returns the distance of the first baseline of a flex item to
+// the top of its margin box. Items without baseline use the bottom of their
+// border box.
+func itemBaseline(b *Box) float64 {
+	if y, ok := firstBaseline(b); ok {
+		return y - b.Y
+	}
+	return b.MarginHeight() - b.MB
+}
+
 // isScrollContainer reports whether a box is a scroll container (its
 // automatic minimum size is 0). Replaced elements are not, although the
 // user agent style sheet gives images overflow: hidden (clip in HTML).
@@ -649,7 +695,7 @@ func (c *Context) contentHeightSuggestion(b *Box, w float64, cbi cbInfo) float64
 func definiteHeight(box *Box, cbi cbInfo) bool {
 	b := box.Copy()
 	resolvePercentages(b, cbi.W)
-	return !math.IsNaN(specifiedHeight(b, cbi))
+	return !math.IsNaN(containerHeight(b, cbi))
 }
 
 // flexColumnPaged paginates a column flex container with a definite
@@ -940,7 +986,7 @@ func (c *Context) adoptPlaceholders(items []*Box, abs, fixed *absList) {
 				walk(ch, inAbsCB, inFixedCB)
 				continue
 			}
-			tr := ch.Style.Transforms() != nil
+			tr := ch.Style.Transforms() != nil || ch.Style.Filters() != nil
 			walk(ch, inAbsCB || tr || ch.Style.Kw(css.PPosition) != "static", inFixedCB || tr)
 		}
 	}
@@ -948,7 +994,7 @@ func (c *Context) adoptPlaceholders(items []*Box, abs, fixed *absList) {
 		if it.IsAbsPlaceholder || it.Style == nil {
 			continue
 		}
-		tr := it.Style.Transforms() != nil
+		tr := it.Style.Transforms() != nil || it.Style.Filters() != nil
 		walk(it, tr || it.Style.Kw(css.PPosition) != "static", tr)
 	}
 }
