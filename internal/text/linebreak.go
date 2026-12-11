@@ -83,7 +83,10 @@ type BreakOptions struct {
 	BreakAll bool // word-break: break-all (emergency breaks between letters)
 	KeepAll  bool // word-break: keep-all
 	Anywhere bool // overflow-wrap: anywhere (emergency breaks anywhere)
-	Loose    bool // line-break: loose (breaks before inseparables and postfixes after ideographs)
+	// LineAnywhere is line-break: anywhere: the breaks of Anywhere are
+	// ordinary soft wrap opportunities, also after zero width joiners.
+	LineAnywhere bool
+	Loose        bool // line-break: loose (breaks before inseparables and postfixes after ideographs)
 }
 
 // Breaks computes break opportunities. The result has len(runes)+1
@@ -105,10 +108,15 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 	// Combining marks take the class of their base.
 	// (LB9: no break before them.)
 	attached := make([]bool, n)
-	for i := 1; i < n; i++ {
-		if cls[i] == clCM && cls[i-1] != clSP && cls[i-1] != clBK && cls[i-1] != clZW {
+	for i := 0; i < n; i++ {
+		if cls[i] != clCM {
+			continue
+		}
+		if i > 0 && cls[i-1] != clSP && cls[i-1] != clBK && cls[i-1] != clZW {
 			cls[i] = cls[i-1]
 			attached[i] = true
+		} else {
+			cls[i] = clAL // LB10: other marks are alphabetic
 		}
 	}
 	// Regional indicators pair up (LB30a): riOdd[i] is whether rune i is
@@ -129,6 +137,9 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 		case runes[i-1] == 0x200d && before != clBK && before != clSP && before != clZW:
 			// LB8a: no break after a zero width joiner.
 			out[i] = BreakNone
+			if opt.LineAnywhere && after != clCM {
+				out[i] = BreakAllowed
+			}
 			continue
 		case after == clRI && riSecond[i]:
 			out[i] = BreakNone // LB30a
@@ -207,8 +218,8 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			} else {
 				b = BreakAllowed
 			}
-		case before == clBA:
-			b = BreakAllowed
+		case before == clBA, before == clEX:
+			b = BreakAllowed // LB21 (BA), LB31 (EX: no rule forbids it)
 		case before == clB2 || after == clB2:
 			b = BreakAllowed
 		case before == clPR && (after == clNU || after == clID || after == clAL):
@@ -225,10 +236,14 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			b = BreakAllowed // LB31 (URLs break after slashes)
 		case before == clIS && after == clNU && !(i >= 2 && cls[i-2] == clNU):
 			b = BreakAllowed
-		case before == clCL && runes[i-1] == '}' && (after == clAL || after == clNU):
-			b = BreakAllowed
+		case before == clCL && after == clOP:
+			b = BreakAllowed // LB31 (no rule forbids it)
+		case before == clCL && !isCP(runes, attached, i-1) && (after == clAL || after == clNU):
+			b = BreakAllowed // LB30 only keeps ")" and "]" (CP) with what follows
 		case before == clID || after == clID:
 			b = BreakAllowed
+		case before == clNS && (after == clAL || after == clNU || after == clOP || after == clPR || after == clPO):
+			b = BreakAllowed // LB31 (no rule forbids it)
 		case opt.BreakAll && (before == clAL || before == clNU) && (after == clAL || after == clNU):
 			b = BreakEmergency
 		default:
@@ -241,8 +256,25 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			after != clCL && after != clEX && after != clIS && after != clNS && before != clOP {
 			b = BreakEmergency
 		}
+		if b == BreakEmergency && opt.LineAnywhere {
+			b = BreakAllowed
+		}
 		out[i] = b
+	}
+	// Words of Thai, Lao, Khmer and Burmese text (class SA) are found
+	// with dictionaries; keep-all suppresses these breaks between letters.
+	if !opt.KeepAll {
+		dictionaryBreaks(runes, out)
 	}
 	out[n] = BreakAllowed
 	return out
+}
+
+// isCP reports whether the base of rune i (skipping attached marks) is a
+// closing parenthesis or bracket (class CP, merged with CL here).
+func isCP(runes []rune, attached []bool, i int) bool {
+	for i > 0 && attached[i] {
+		i--
+	}
+	return runes[i] == ')' || runes[i] == ']'
 }

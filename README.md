@@ -211,7 +211,9 @@ linear/radial/repeating gradients (with color hints and transparency),
 * Logical properties (`margin-block`, `padding-inline`, `inset-inline`,
   `inline-size`, `border-block-*`, logical radii…), resolved with
   `direction`.
-* Inline layout: line breaking (UAX #14 style), bidirectional text
+* Inline layout: line breaking (UAX #14 style; the words of Thai, Lao,
+  Khmer and Burmese text, written without spaces, are found with ICU's
+  dictionaries and break engines, like in browsers), bidirectional text
   (UAX #9, `direction`, `dir`), Arabic shaping (joining forms, lam-alef),
   `white-space`,
   `text-align` including `justify`, `text-indent`, `letter-spacing`,
@@ -368,10 +370,7 @@ here:
 
 * Text: the complex shapers of Indic, Southeast Asian and other scripts
   (their reordering and syllable-based features; the OpenType features
-  of their fonts are applied like for simple scripts), line breaking
-  between the words of Thai, Lao, Khmer and Myanmar text, which has no
-  spaces (Pango finds the words with dictionaries; here such text only
-  breaks at spaces),
+  of their fonts are applied like for simple scripts),
   hyphenation that changes letters (Hungarian "asz-szony"; see
   "Hyphenation that changes letters" below).
 
@@ -405,7 +404,8 @@ differently): media features in `@media` (WeasyPrint only checks media
 types), `@supports`, `display: contents`, `text-shadow`, gradients with
 two positions per color stop, `fit-content`/`min-content`/`max-content`
 widths, `overflow: clip`, `word-break: keep-all`,
-`white-space: break-spaces`, `unicode-bidi`, `place-items`/
+`white-space: break-spaces`, `unicode-bidi`, line breaks between the
+words of Lao, Khmer and Burmese text, `place-items`/
 `place-content`, grid templates with named areas, the `:required`,
 `:optional`, `:read-only`, `:read-write`, `:placeholder-shown`,
 `:default` and `:indeterminate` selectors, the `--page-size`
@@ -449,6 +449,10 @@ orthography since 2017) for "ß" in uppercase and emulated small caps when
 the primary font has the glyph; WeasyPrint, like Unicode's case mapping
 and browsers, always writes "SS". Fonts without "ẞ" and other languages
 get "SS" here too.
+
+Thai words are found with ICU's dictionary, like in browsers; Pango
+(and so WeasyPrint) uses libthai's dictionary, so Thai lines sometimes
+break at other places.
 
 Hyphenation differs on purpose. WeasyPrint uses the Hunspell patterns of
 Pyphen for every language; here languages use TeX's patterns from
@@ -711,8 +715,8 @@ needing JavaScript excluded (757):
 | `css/css-multicol` | 404 | 130 (32%) | 119 (29%) | 21 | 10 |
 | `css/css-page` | 223 | 98 (44%) | 114 (51%) | 17 | 33 |
 | `css/css-sizing` | 572 | 240 (42%) | 138 (24%) | 109 | 7 |
-| `css/css-text` | 1452 | 900 (62%) | 717 (49%) | 208 | 25 |
-| total | 11158 | 7038 (63%) | 6426 (58%) | 859 | 247 |
+| `css/css-text` | 1452 | 920 (63%) | 717 (49%) | 223 | 20 |
+| total | 11158 | 7058 (63%) | 6426 (58%) | 874 | 242 |
 
 Browsers pass most of these tests; many failures of both engines are
 features they do not support (vertical writing modes, `contain`,
@@ -743,4 +747,8 @@ tables in `internal/brotli` come from the Brotli reference implementation
 `internal/otl/LICENSE.harfbuzz`); the BC6H/BC7 partition and bit
 layout tables in `internal/images/bc_tables.go` come from Pillow
 (MIT-CMU license); the glyph name table of `internal/ps` is generated from
-the Adobe Glyph List (BSD 3-Clause, see `internal/ps/LICENSE.agl`).
+the Adobe Glyph List (BSD 3-Clause, see `internal/ps/LICENSE.agl`); the
+Thai, Lao, Khmer and Burmese word lists in `internal/text/dictionaries`
+and the break engine ported from them in `internal/text/dictbreak.go`
+come from ICU (Unicode License V3, with BSD-style notices for the Lao and
+Burmese lists, see `internal/text/dictionaries/LICENSE`).

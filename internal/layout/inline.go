@@ -207,6 +207,7 @@ func (c *Context) flatten(line *Box) *flatLine {
 		if line.Style.Kw(css.POverflowWrap) == "anywhere" || line.Style.Kw(css.PLineBreak) == "anywhere" {
 			opt.Anywhere = true
 		}
+		opt.LineAnywhere = line.Style.Kw(css.PLineBreak) == "anywhere"
 		opt.Loose = line.Style.Kw(css.PLineBreak) == "loose"
 	}
 	global := text.Breaks(runes, opt)
