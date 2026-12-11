@@ -888,6 +888,24 @@ func parseCalcValue(t Token) *calcNode {
 		return parseCalcSum(StripWS(t.Children))
 	case TFunction:
 		return parseCalc(t)
+	case TIdent:
+		// Numeric constants (CSS Values 4); infinite values are clamped
+		// to a huge finite one, NaN to 0.
+		v := 0.0
+		switch strings.ToLower(t.Value) {
+		case "e":
+			v = math.E
+		case "pi":
+			v = math.Pi
+		case "infinity":
+			v = math.MaxFloat32
+		case "-infinity":
+			v = -math.MaxFloat32
+		case "nan":
+		default:
+			return nil
+		}
+		return &calcNode{leaf: Token{Type: TNumber, Num: v}}
 	}
 	return nil
 }

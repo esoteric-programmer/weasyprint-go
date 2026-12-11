@@ -49,7 +49,12 @@ func (cv *canvas) borderImageSource(b *layout.Box, v css.Value) (draw func(x, y,
 		default:
 			iw, ih = bw, bh
 		}
-		return func(x, y, w, h float64) { cv.paintImage(img, x, y, w, h) }, iw, ih, true
+		return func(x, y, w, h float64) {
+			saved := cv.imageRendering
+			cv.imageRendering = b.Style.Kw(css.PImageRendering)
+			cv.paintImage(img, x, y, w, h)
+			cv.imageRendering = saved
+		}, iw, ih, true
 	case *css.Gradient:
 		return func(x, y, w, h float64) { cv.drawGradient(v, rect{x, y, w, h}) }, b.BorderWidth(), b.BorderHeight(), true
 	}

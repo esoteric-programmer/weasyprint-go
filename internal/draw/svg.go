@@ -24,6 +24,7 @@ var svgInherited = map[string]bool{
 	"visibility": true, "letter-spacing": true, "word-spacing": true,
 	"dominant-baseline": true, "font": true, "text-decoration": true, "clip-rule": true,
 	"marker": true, "marker-start": true, "marker-mid": true, "marker-end": true,
+	"direction": true,
 }
 
 var svgProps = map[string]bool{
@@ -37,6 +38,7 @@ var svgProps = map[string]bool{
 	"dominant-baseline": true, "transform": false, "clip-rule": true,
 	"marker": true, "marker-start": true, "marker-mid": true, "marker-end": true,
 	"mask": true, "filter": true, "mask-type": true, "overflow": true,
+	"direction": true,
 }
 
 type svgRenderer struct {
@@ -60,7 +62,9 @@ func (sr *svgRenderer) style(n *html.Node, parent svgStyle) svgStyle {
 	}
 	for _, a := range n.Attrs {
 		name := strings.ToLower(a.Name)
-		if svgProps[name] {
+		if name == "font" {
+			sr.expandFont(st, strings.TrimSpace(a.Value))
+		} else if svgProps[name] {
 			st[name] = strings.TrimSpace(a.Value)
 		}
 	}
@@ -268,7 +272,28 @@ func parseTransform(s string) []float64 {
 			break
 		}
 		name := strings.ToLower(strings.TrimSpace(s[:open]))
-		args := images.ParseNumbers(s[open+1 : close])
+		// Arguments, with optional units (CSS transform functions).
+		var args []float64
+		for _, a := range strings.FieldsFunc(s[open+1:close], func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+			unit := strings.TrimLeft(a, "+-.0123456789eE")
+			num := strings.TrimSuffix(a, unit)
+			if strings.HasPrefix(unit, "e") || strings.HasPrefix(unit, "E") {
+				unit, num = "", a
+			}
+			v, err := strconv.ParseFloat(num, 64)
+			if err != nil {
+				continue
+			}
+			switch strings.ToLower(unit) {
+			case "grad":
+				v = v * 360 / 400
+			case "rad":
+				v = v * 180 / math.Pi
+			case "turn":
+				v *= 360
+			}
+			args = append(args, v)
+		}
 		s = s[close+1:]
 		arg := func(i int, d float64) float64 {
 			if i < len(args) {
@@ -283,9 +308,19 @@ func parseTransform(s string) []float64 {
 			}
 		case "translate":
 			mul([]float64{1, 0, 0, 1, arg(0, 0), arg(1, 0)})
+		case "translatex":
+			mul([]float64{1, 0, 0, 1, arg(0, 0), 0})
+		case "translatey":
+			mul([]float64{1, 0, 0, 1, 0, arg(0, 0)})
 		case "scale":
 			sx := arg(0, 1)
 			mul([]float64{sx, 0, 0, arg(1, sx), 0, 0})
+		case "scalex":
+			mul([]float64{arg(0, 1), 0, 0, 1, 0, 0})
+		case "scaley":
+			mul([]float64{1, 0, 0, arg(0, 1), 0, 0})
+		case "skew":
+			mul([]float64{1, math.Tan(arg(1, 0) * math.Pi / 180), math.Tan(arg(0, 0) * math.Pi / 180), 1, 0, 0})
 		case "rotate":
 			a := arg(0, 0) * math.Pi / 180
 			cx, cy := arg(1, 0), arg(2, 0)
@@ -322,7 +357,20 @@ func (sr *svgRenderer) node(n *html.Node, parent svgStyle) {
 	defer c.Restore()
 	if t := images.Attr(n, "transform"); t != "" {
 		m := parseTransform(t)
+		// transform-origin moves the origin of the transformation.
+		ox, oy := 0.0, 0.0
+		if o := images.Attr(n, "transform-origin"); o != "" {
+			parts := strings.Fields(strings.ReplaceAll(o, ",", " "))
+			if len(parts) > 0 {
+				ox = sr.length(st, parts[0], sr.vw)
+			}
+			if len(parts) > 1 {
+				oy = sr.length(st, parts[1], sr.vh)
+			}
+		}
+		c.Transform(1, 0, 0, 1, ox, oy)
 		c.Transform(m[0], m[1], m[2], m[3], m[4], m[5])
+		c.Transform(1, 0, 0, 1, -ox, -oy)
 	}
 	op := st.num("opacity", 1)
 	if op <= 0 {
@@ -714,17 +762,28 @@ func (sr *svgRenderer) paintGradient(v string, segs []images.PathSeg, st svgStyl
 		return
 	}
 	userSpace := sr.gradAttr(g, "gradientUnits") == "userSpaceOnUse"
+	bb := pathBBox(segs)
+	// m maps gradient coordinates to user space.
+	m := [6]float64{1, 0, 0, 1, 0, 0}
 	if !userSpace {
-		bb := pathBBox(segs)
 		w, h := bb[2]-bb[0], bb[3]-bb[1]
 		if w <= 0 || h <= 0 {
 			return
 		}
 		c.Transform(w, 0, 0, h, bb[0], bb[1])
+		m = [6]float64{w, 0, 0, h, bb[0], bb[1]}
 	}
 	if t := sr.gradAttr(g, "gradientTransform"); t != "" {
-		m := parseTransform(t)
-		c.Transform(m[0], m[1], m[2], m[3], m[4], m[5])
+		gt := parseTransform(t)
+		c.Transform(gt[0], gt[1], gt[2], gt[3], gt[4], gt[5])
+		m = mulMatrix([6]float64{gt[0], gt[1], gt[2], gt[3], gt[4], gt[5]}, m)
+	}
+	// The corners of the painted area, in gradient coordinates.
+	var corners [][2]float64
+	if inv, ok := invertMatrix(m); ok {
+		for _, p := range [][2]float64{{bb[0], bb[1]}, {bb[2], bb[1]}, {bb[0], bb[3]}, {bb[2], bb[3]}} {
+			corners = append(corners, [2]float64{inv[0]*p[0] + inv[2]*p[1] + inv[4], inv[1]*p[0] + inv[3]*p[1] + inv[5]})
+		}
 	}
 	val := func(name string, def string, ref float64) float64 {
 		s := sr.gradAttr(g, name)
@@ -741,12 +800,15 @@ func (sr *svgRenderer) paintGradient(v string, segs []images.PathSeg, st svgStyl
 		}
 		return sr.length(st, s, ref)
 	}
+	spread := sr.gradAttr(g, "spreadMethod")
 	var coords []float64
 	shType := 2
+	tMin, tMax := 0.0, 1.0
 	if strings.ToLower(g.Tag) == "radialgradient" {
 		shType = 3
+		diag := math.Hypot(sr.vw, sr.vh) / math.Sqrt2
 		cx, cy := val("cx", "50%", sr.vw), val("cy", "50%", sr.vh)
-		r := val("r", "50%", math.Hypot(sr.vw, sr.vh)/math.Sqrt2)
+		r := val("r", "50%", diag)
 		fx, fy := cx, cy
 		if sr.gradAttr(g, "fx") != "" {
 			fx = val("fx", "50%", sr.vw)
@@ -754,42 +816,124 @@ func (sr *svgRenderer) paintGradient(v string, segs []images.PathSeg, st svgStyl
 		if sr.gradAttr(g, "fy") != "" {
 			fy = val("fy", "50%", sr.vh)
 		}
-		coords = []float64{fx, fy, 0, cx, cy, r}
-	} else {
-		coords = []float64{val("x1", "0%", sr.vw), val("y1", "0%", sr.vh), val("x2", "100%", sr.vw), val("y2", "0%", sr.vh)}
-	}
-	var fns pdf.Array
-	var bounds, encode []float64
-	alpha := 0.0
-	for i := 0; i+1 < len(stops); i++ {
-		a, b := stops[i].color, stops[i+1].color
-		fns = append(fns, pdf.Dict{"FunctionType": 2, "Domain": []float64{0, 1}, "C0": []float64{a.R, a.G, a.B}, "C1": []float64{b.R, b.G, b.B}, "N": 1})
-		if i > 0 {
-			bounds = append(bounds, stops[i].off)
+		fr := val("fr", "0%", diag)
+		if r <= 0 {
+			// A zero radius paints the last stop color.
+			col := stops[len(stops)-1].color
+			col.A *= opacity
+			sr.cv.setFill(col)
+			c.Rect(bb[0], bb[1], bb[2]-bb[0], bb[3]-bb[1])
+			c.Fill()
+			return
 		}
-		encode = append(encode, 0, 1)
-	}
-	for _, s := range stops {
-		alpha += s.color.A
-	}
-	alpha /= float64(len(stops))
-	var fn any = fns[0]
-	domain := []float64{stops[0].off, stops[len(stops)-1].off}
-	if domain[1]-domain[0] < 1e-9 {
-		domain = []float64{0, 1}
-	}
-	if len(fns) > 1 {
-		fn = pdf.Dict{"FunctionType": 3, "Domain": domain, "Functions": fns, "Bounds": bounds, "Encode": encode}
+		if spread == "repeat" || spread == "reflect" {
+			// Extend the circles until they cover the painted area.
+			covers := func(t float64) bool {
+				x, y, rad := fx+t*(cx-fx), fy+t*(cy-fy), fr+t*(r-fr)
+				for _, p := range corners {
+					if math.Hypot(p[0]-x, p[1]-y) > rad {
+						return false
+					}
+				}
+				return true
+			}
+			if r > fr {
+				for tMax < 1000 && !covers(tMax) {
+					tMax++
+				}
+				// The colors repeat inside the focal circle too.
+				tMin = -fr / (r - fr)
+			}
+		}
+		coords = []float64{fx + tMin*(cx-fx), fy + tMin*(cy-fy), math.Max(0, fr+tMin*(r-fr)), fx + tMax*(cx-fx), fy + tMax*(cy-fy), fr + tMax*(r-fr)}
 	} else {
-		fns[0].(pdf.Dict)["Domain"] = domain
+		x1, y1 := val("x1", "0%", sr.vw), val("y1", "0%", sr.vh)
+		x2, y2 := val("x2", "100%", sr.vw), val("y2", "0%", sr.vh)
+		dx, dy := x2-x1, y2-y1
+		if d := dx*dx + dy*dy; d > 0 && (spread == "repeat" || spread == "reflect") && len(corners) > 0 {
+			tMin, tMax = math.Inf(1), math.Inf(-1)
+			for _, p := range corners {
+				t := ((p[0]-x1)*dx + (p[1]-y1)*dy) / d
+				tMin, tMax = math.Min(tMin, t), math.Max(tMax, t)
+			}
+			tMin, tMax = math.Floor(tMin), math.Ceil(tMax)
+			if tMax-tMin > 1000 {
+				tMax = tMin + 1000
+			}
+			if tMax <= tMin {
+				tMax = tMin + 1
+			}
+		}
+		coords = []float64{x1 + tMin*dx, y1 + tMin*dy, x1 + tMax*dx, y1 + tMax*dy}
 	}
+	// The colors are padded to the [0, 1] domain, segments between stops
+	// at the same offset are hard color changes.
+	if stops[0].off > 0 {
+		stops = append([]gradStop{{0, stops[0].color}}, stops...)
+	}
+	if last := stops[len(stops)-1]; last.off < 1 {
+		stops = append(stops, gradStop{1, last.color})
+	}
+	// function returns the stitching function of the stops, with the
+	// colors given by col.
+	function := func(col func(css.Color) []float64) any {
+		var fns pdf.Array
+		var bounds, encode []float64
+		for k := math.Floor(tMin); k < tMax; k++ {
+			period := stops
+			if spread == "reflect" && int(math.Abs(k))%2 == 1 {
+				period = make([]gradStop, len(stops))
+				for i, st := range stops {
+					period[len(stops)-1-i] = gradStop{1 - st.off, st.color}
+				}
+			}
+			for i := 0; i+1 < len(period); i++ {
+				a0, b0 := k+period[i].off, k+period[i+1].off
+				a, b := math.Max(a0, tMin), math.Min(b0, tMax)
+				if b-a < 1e-9 {
+					continue
+				}
+				if len(fns) > 0 {
+					bounds = append(bounds, a)
+				}
+				fns = append(fns, pdf.Dict{"FunctionType": 2, "Domain": []float64{0, 1}, "C0": col(period[i].color), "C1": col(period[i+1].color), "N": 1})
+				encode = append(encode, (a-a0)/(b0-a0), (b-a0)/(b0-a0))
+			}
+		}
+		if len(fns) == 1 {
+			f := fns[0].(pdf.Dict)
+			f["Domain"] = []float64{tMin, tMax}
+			// (A single partial segment keeps its encoding.)
+			e0, e1 := encode[0], encode[1]
+			f["C0"], f["C1"] = mix(f["C0"].([]float64), f["C1"].([]float64), e0), mix(f["C0"].([]float64), f["C1"].([]float64), e1)
+			return f
+		}
+		return pdf.Dict{"FunctionType": 3, "Domain": []float64{tMin, tMax}, "Functions": fns, "Bounds": bounds, "Encode": encode}
+	}
+	domain := []float64{tMin, tMax}
 	sh := pdf.Dict{"ShadingType": shType, "ColorSpace": pdf.Name("DeviceRGB"), "Coords": coords,
-		"Function": fn, "Extend": pdf.Array{true, true}, "Domain": domain}
+		"Function": function(func(c css.Color) []float64 { return []float64{c.R, c.G, c.B} }), "Extend": pdf.Array{true, true}, "Domain": domain}
+	sameAlpha := true
+	for _, s := range stops {
+		if s.color.A != stops[0].color.A {
+			sameAlpha = false
+		}
+	}
+	if sameAlpha {
+		if a := stops[0].color.A * opacity; a < 1 {
+			c.SetState(sr.cv.alphaState(a, 1))
+		}
+	} else {
+		// Stop opacities vary: a soft mask with the same geometry.
+		mask := pdf.Dict{"ShadingType": shType, "ColorSpace": pdf.Name("DeviceGray"), "Coords": coords,
+			"Function": function(func(c css.Color) []float64 { return []float64{c.A} }), "Extend": pdf.Array{true, true}, "Domain": domain}
+		c.SetState(sr.cv.softMask(mask))
+		if opacity < 1 {
+			c.SetState(sr.cv.alphaState(opacity, 1))
+		}
+	}
 	name := fmt.Sprintf("Sh%d", sr.cv.r.nextID())
 	sr.cv.shadings[name] = sr.cv.r.doc.Add(sh)
-	if a := alpha * opacity; a < 1 {
-		c.SetState(sr.cv.alphaState(a, 1))
-	}
 	c.ShFill(name)
 }
 
@@ -938,11 +1082,14 @@ func (sr *svgRenderer) text(n *html.Node, st svgStyle) {
 		for c := m.FirstChild; c != nil; c = c.NextSibling {
 			switch c.Type {
 			case html.TextNode:
-				t := strings.Join(strings.Fields(strings.ReplaceAll(c.Data, "\n", " ")), " ")
-				if strings.HasPrefix(c.Data, " ") && len(runs) > 0 {
+				// (xml:space="default": newlines are removed, tabs become
+				// spaces and spaces collapse.)
+				d := strings.ReplaceAll(strings.ReplaceAll(c.Data, "\n", ""), "\t", " ")
+				t := strings.Join(strings.Fields(d), " ")
+				if strings.HasPrefix(d, " ") && len(runs) > 0 && t != "" && !strings.HasSuffix(runs[len(runs)-1].text, " ") {
 					t = " " + t
 				}
-				if strings.HasSuffix(c.Data, " ") && t != "" {
+				if strings.HasSuffix(d, " ") && t != "" {
 					t += " "
 				}
 				if t != "" {
@@ -961,6 +1108,15 @@ func (sr *svgRenderer) text(n *html.Node, st svgStyle) {
 		runs = sr.positionRuns(m, ms, runs, start)
 	}
 	collect(n, st)
+	// The text has no leading and trailing spaces.
+	for len(runs) > 0 {
+		last := &runs[len(runs)-1]
+		last.text = strings.TrimRight(last.text, " ")
+		if last.text != "" {
+			break
+		}
+		runs = runs[:len(runs)-1]
+	}
 	if len(runs) == 0 || st["visibility"] == "hidden" {
 		return
 	}
@@ -1014,12 +1170,28 @@ func (sr *svgRenderer) text(n *html.Node, st svgStyle) {
 		}
 		return hi - lo
 	}
-	if anchor := st["text-anchor"]; anchor == "middle" || anchor == "end" {
-		for i := 0; i < len(shaped); {
-			j := i + 1
-			for j < len(shaped) && !shaped[j].r.chunk {
-				j++
+	// (Each chunk is anchored with the text-anchor of the element
+	// starting it; in right-to-left text, the start is on the right.)
+	for i := 0; i < len(shaped); {
+		j := i + 1
+		for j < len(shaped) && !shaped[j].r.chunk {
+			j++
+		}
+		cst := shaped[i].r.st
+		if i == 0 && !shaped[0].r.chunk {
+			cst = st
+		}
+		anchor := cst["text-anchor"]
+		if cst["direction"] == "rtl" {
+			switch anchor {
+			case "end":
+				anchor = "start"
+			case "middle":
+			default:
+				anchor = "end"
 			}
+		}
+		if anchor == "middle" || anchor == "end" {
 			w := extent(i, j)
 			if i == 0 && !shaped[0].r.chunk {
 				// Text of the <text> element itself.
@@ -1032,8 +1204,8 @@ func (sr *svgRenderer) text(n *html.Node, st svgStyle) {
 			for k := i; k < j; k++ {
 				pos[k].x -= shift
 			}
-			i = j
 		}
+		i = j
 	}
 	for i, s := range shaped {
 		if s.ok {
@@ -1146,4 +1318,34 @@ func setPos(r run, k int, xs, ys, dxs, dys []float64) run {
 		r.dy, r.dySet = dys[k], true
 	}
 	return r
+}
+
+// mulMatrix returns the matrix applying a then b.
+func mulMatrix(a, b [6]float64) [6]float64 {
+	return [6]float64{
+		a[0]*b[0] + a[1]*b[2], a[0]*b[1] + a[1]*b[3],
+		a[2]*b[0] + a[3]*b[2], a[2]*b[1] + a[3]*b[3],
+		a[4]*b[0] + a[5]*b[2] + b[4], a[4]*b[1] + a[5]*b[3] + b[5],
+	}
+}
+
+// invertMatrix returns the inverse of an affine matrix.
+func invertMatrix(m [6]float64) ([6]float64, bool) {
+	det := m[0]*m[3] - m[1]*m[2]
+	if math.Abs(det) < 1e-12 {
+		return m, false
+	}
+	return [6]float64{
+		m[3] / det, -m[1] / det, -m[2] / det, m[0] / det,
+		(m[2]*m[5] - m[3]*m[4]) / det, (m[1]*m[4] - m[0]*m[5]) / det,
+	}, true
+}
+
+// mix interpolates two colors.
+func mix(a, b []float64, t float64) []float64 {
+	out := make([]float64, len(a))
+	for i := range a {
+		out[i] = a[i] + (b[i]-a[i])*t
+	}
+	return out
 }

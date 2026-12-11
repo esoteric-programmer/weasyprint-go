@@ -161,6 +161,10 @@ func CSSFromURL(url string, fetcher URLFetcher) (*CSS, error) {
 type Options struct {
 	// Stylesheets are additional stylesheets applied after the document's.
 	Stylesheets []*CSS
+	// UserAgentStylesheet, if not nil, replaces the built-in HTML user
+	// agent stylesheet (WeasyPrint's test suite uses a lighter one). The
+	// predefined counter styles are kept.
+	UserAgentStylesheet *CSS
 	// PresentationalHints enables HTML presentational hints (align,
 	// bgcolor, width attributes...).
 	PresentationalHints bool
@@ -495,6 +499,16 @@ func (h *HTML) Render(opts *Options) (doc *Document, err error) {
 	}
 	env := &css.Env{Fetcher: fetcher, MediaType: media, Warn: warn}
 	ua := css.ParseStylesheet(css.UserAgentCSS(), "", css.OriginUA, env)
+	if opts.UserAgentStylesheet != nil {
+		builtin := ua
+		ua = css.ParseStylesheet(opts.UserAgentStylesheet.source, opts.UserAgentStylesheet.baseURL, css.OriginUA, env)
+		// The predefined counter styles are kept (like WeasyPrint's).
+		for name, cs := range builtin.CounterStyles {
+			if _, ok := ua.CounterStyles[name]; !ok {
+				ua.CounterStyles[name] = cs
+			}
+		}
+	}
 	sheets := []*css.Stylesheet{ua}
 	if opts.Forms {
 		sheets = append(sheets, css.ParseStylesheet(css.FormsCSS(), "", css.OriginUA, env))

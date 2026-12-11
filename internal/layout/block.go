@@ -491,7 +491,7 @@ func (c *Context) findEarlierPageBreak(children []*Box, abs, fixed *absList) ([]
 func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip, pageIsEmpty bool,
 	abs, fixed *absList, adjoining []float64, discard bool, cbi cbInfo) blockResult {
 	if box.EstablishesBFC() {
-		c.createBFC()
+		c.pushBFC(box)
 	}
 	isStart := skip == nil
 	if !isStart {
@@ -519,6 +519,11 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 		abs = &absList{}
 	}
 	selfCB := cbInfo{W: box.W, H: box.H, HAuto: math.IsNaN(box.H), Style: box.Style}
+	if box.Anonymous && box.Kind == KBlock && math.IsNaN(box.H) {
+		// Percentages that would refer to an anonymous block box refer
+		// to its closest non-anonymous ancestor (CSS 2.1 §9.2.1.1).
+		selfCB.H, selfCB.HAuto = cbi.H, cbi.HAuto
+	}
 	if box.Element != nil && box.Element.ParentElement() == nil && box.Pseudo == "" && !box.Anonymous {
 		selfCB.Root = true
 	}
@@ -617,7 +622,7 @@ func (c *Context) blockContainerLayout(box *Box, bottomSpace float64, skip Skip,
 	if finished {
 		resume = nil
 	}
-	fragmented := resume != nil
+	fragmented := resume != nil || box.forceFragment
 	if fragmented && discard && len(newChildren) > 0 && newChildren[len(newChildren)-1].Kind == KLine {
 		c.setBlockEllipsis(newChildren[len(newChildren)-1])
 	}
@@ -749,6 +754,9 @@ func (c *Context) outOfFlowLayout(box *Box, cbi cbInfo, index int, child *Box, n
 		ph := child.Copy()
 		ph.IsAbsPlaceholder = true
 		ph.StaticX, ph.StaticY = child.X, child.Y
+		// (In right-to-left blocks, the static position is on the right.)
+		ph.staticRight = box.ContentX() + box.W
+		ph.hasStaticRight = !math.IsNaN(box.W) && box.Style != nil && box.Style.Kw(css.PDirection) == "rtl"
 		ph.index = index
 		*newChildren = append(*newChildren, ph)
 		if child.Style.Kw(css.PPosition) == "fixed" {

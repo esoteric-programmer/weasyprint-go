@@ -22,6 +22,14 @@ func (c *Context) getClearance(box *Box, collapsedMargin float64) (float64, bool
 	found := false
 	clearance := 0.0
 	hyp := box.Y + collapsedMargin
+	// Boxes clearing a float broken on this page go after its end, on a
+	// next page.
+	for _, bf := range c.brokenFloats {
+		if clearMatches(clear, bf.frag.Style.Kw(css.PFloat)) && containsBox(c.excluded, bf.frag) && !math.IsInf(c.PageBottom, 1) {
+			clearance = math.Max(clearance, c.PageBottom+1-hyp)
+			found = true
+		}
+	}
 	for _, s := range c.excluded {
 		if clearMatches(clear, s.Style.Kw(css.PFloat)) {
 			y, h := s.Y, s.MarginHeight()
@@ -32,6 +40,15 @@ func (c *Context) getClearance(box *Box, collapsedMargin float64) (float64, bool
 		}
 	}
 	return clearance, found
+}
+
+func containsBox(boxes []*Box, b *Box) bool {
+	for _, x := range boxes {
+		if x == b {
+			return true
+		}
+	}
+	return false
 }
 
 // avoidCollisions finds a position for box avoiding floats.
@@ -91,12 +108,19 @@ func (c *Context) avoidCollisions(box *Box, cbi cbInfo, cb *Box, outer bool) (fl
 		break
 	}
 	posX := maxLeft
-	if box.Style != nil && box.Kind != KLine && !box.IsFloated() && cbi.Style != nil && cbi.Style.Kw(css.PDirection) == "rtl" {
+	rtl := box.Style != nil && box.Kind != KLine && !box.IsFloated() && cbi.Style != nil && cbi.Style.Kw(css.PDirection) == "rtl"
+	if rtl {
 		posX = maxRight - boxW
 	}
 	avail := maxRight - maxLeft
 	if !outer {
-		posX -= nanTo0(box.ML)
+		// (The bounds include the specified margins: the used ones, like
+		// auto margins centering a table, are kept from the box.)
+		if rtl {
+			posX -= nanTo0(box.ML) + nanTo0(box.MR) - specifiedMargin(box, css.PMarginRight, cbi.W)
+		} else {
+			posX -= specifiedMargin(box, css.PMarginLeft, cbi.W)
+		}
 		posY -= nanTo0(box.MT)
 	}
 	return posX, posY, avail
@@ -115,7 +139,45 @@ func specifiedMargin(box *Box, id css.PropID, cbW float64) float64 {
 }
 
 // floatLayout lays out a floating box and adds it to the exclusions.
+// brokenFloat is a float broken at the end of a page: frag is its laid out
+// part, box the float to continue at resume on the next page.
+type brokenFloat struct {
+	frag, box *Box
+	cb        *Box
+	ctx       *Box // original box establishing its formatting context (nil: page root)
+	abs       bool // an absolutely positioned box, not a float
+	cbi       cbInfo
+	resume    Skip
+}
+
+// forgetBrokenFloats drops the broken floats in boxes (when their layout
+// is undone).
+func (c *Context) forgetBrokenFloats(boxes []*Box) {
+	if len(c.brokenFloats) == 0 {
+		return
+	}
+	rm := map[*Box]bool{}
+	for _, b := range boxes {
+		rm[b] = true
+		b.Descendants(func(d *Box) { rm[d] = true })
+	}
+	kept := c.brokenFloats[:0]
+	for _, bf := range c.brokenFloats {
+		if !rm[bf.frag] {
+			kept = append(kept, bf)
+		}
+	}
+	c.brokenFloats = kept
+}
+
 func (c *Context) floatLayout(box *Box, cb *Box, cbi cbInfo, abs, fixed *absList, bottomSpace float64) *Box {
+	return c.floatLayoutSkip(box, cb, cbi, abs, fixed, bottomSpace, nil)
+}
+
+// floatLayoutSkip lays out a float from skip (its part continued on a new
+// page). Floats of the root formatting context that do not fit on their
+// page are broken and continued on the next page (like WeasyPrint).
+func (c *Context) floatLayoutSkip(box *Box, cb *Box, cbi cbInfo, abs, fixed *absList, bottomSpace float64, skip Skip) *Box {
 	defer c.lineBarrier()()
 	resolvePercentages(box, cbi.W)
 	box.ML, box.MR, box.MT, box.MB = nanTo0(box.ML), nanTo0(box.MR), nanTo0(box.MT), nanTo0(box.MB)
@@ -140,15 +202,22 @@ func (c *Context) floatLayout(box *Box, cb *Box, cbi cbInfo, abs, fixed *absList
 		if box.Kind == KTableWrapper {
 			c.tableWrapperWidth(box, cbi)
 		}
+		var res blockResult
 		if box.Kind == KFlex {
-			res := c.flexLayout(box, bottomSpace, nil, cb, cbi, true, abs, fixed)
-			nb = res.box
+			res = c.flexLayout(box, bottomSpace, skip, cb, cbi, true, abs, fixed)
 		} else {
-			res := c.blockContainerLayout(box, bottomSpace, nil, true, abs, fixed, nil, false, cbi)
-			nb = res.box
+			res = c.blockContainerLayout(box, bottomSpace, skip, true, abs, fixed, nil, false, cbi)
 		}
+		nb = res.box
 		if nb == nil {
 			nb = box
+		} else if res.resume != nil && c.opaqueBFC == 0 && c.fn.inColumn == 0 && !math.IsInf(c.PageBottom, 1) {
+			nb.NoEndDecor = true
+			var ctx *Box
+			if c.curBFC != nil {
+				ctx = c.curBFC.Original()
+			}
+			c.brokenFloats = append(c.brokenFloats, &brokenFloat{frag: nb, box: box, cb: cb, cbi: cbi, ctx: ctx, resume: res.resume})
 		}
 	}
 	nb = c.findFloatPosition(nb, cbi, cb)

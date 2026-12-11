@@ -445,6 +445,11 @@ func (r *Renderer) outlines(pages []*layout.Page) pdf.Ref {
 // ---------------------------------------------------------------- canvas
 
 type canvas struct {
+	// pageBox is the page being drawn.
+	pageBox *layout.Box
+	// imageRendering is the image-rendering of the images being drawn
+	// ("" for auto).
+	imageRendering string
 	// ellipsisRight is the limit of text ending with an ellipsis, or 0.
 	ellipsisRight float64
 	// colorSpaces are the color spaces used by the page.
@@ -637,20 +642,47 @@ func (r *Renderer) drawPage(pi int, p *layout.Page, parent pdf.Ref) {
 	wPt, hPt := p.Width*k, p.Height*k
 	cv.c.Transform(k, 0, 0, -k, 0, hPt)
 	page := p.Box
+	cv.pageBox = page
 	// Page background (painted over the bleed area) with crop and cross
 	// marks, then the root (canvas) background over the page area.
 	pageArea := borderRect(page)
 	bleed := pageBleed(page.Style)
 	bleedArea := rect{-bleed[3], -bleed[0], p.Width + bleed[1] + bleed[3], p.Height + bleed[0] + bleed[2]}
 	cv.artifact(func() {
-		cv.drawBackgroundStyle(page.Style, page, &bleedArea, nil)
+		if page.Style.Kw(css.PVisibility) == "visible" {
+			cv.drawBackgroundStyle(page.Style, page, &bleedArea, nil)
+		}
 		cv.drawMarks(page.Style, bleedArea, bleed)
 		if root, rootStyle := r.canvasBackgroundSource(page); rootStyle != nil {
 			cv.drawBackgroundStyle(rootStyle, root, &pageArea, page)
 		}
 		cv.drawBorders(page)
 	})
-	cv.paintLayers(page, true)
+	if viewportClip(page) {
+		// The overflow of the root propagated to the viewport clips the
+		// root element by the page area (not the page margin boxes).
+		children := page.Children
+		var content, margins []*layout.Box
+		for _, ch := range children {
+			if ch.Kind == layout.KMargin {
+				margins = append(margins, ch)
+			} else {
+				content = append(content, ch)
+			}
+		}
+		page.Children = content
+		cv.c.Save()
+		pr := paddingRect(page)
+		cv.c.Rect(pr.x, pr.y, pr.w, pr.h)
+		cv.c.Clip()
+		cv.paintLayers(page, true)
+		cv.c.Restore()
+		page.Children = margins
+		cv.paintLayers(page, true)
+		page.Children = children
+	} else {
+		cv.paintLayers(page, true)
+	}
 	contentRef := r.doc.Add(cv.c)
 	pd := pdf.Dict{
 		"Type":      pdf.Name("Page"),
@@ -1261,6 +1293,17 @@ func isAttachmentLink(b *layout.Box) bool {
 	}
 	for _, t := range strings.Fields(strings.ToLower(b.Element.Get("rel"))) {
 		if t == "attachment" {
+			return true
+		}
+	}
+	return false
+}
+
+// viewportClip reports whether the root box on the page has its overflow
+// propagated to the viewport, clipping it.
+func viewportClip(page *layout.Box) bool {
+	for _, ch := range page.Children {
+		if ch.Kind != layout.KMargin && ch.ViewportClip {
 			return true
 		}
 	}

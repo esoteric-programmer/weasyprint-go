@@ -101,8 +101,20 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 		mn, mx := minMaxWidth(box, cbW)
 		box.W = math.Max(mn, math.Min(mx, box.W))
 	}
+	if !lok && !rok && !isReplaced && !box.IsOutsideMarker && ph.hasStaticRight && box.Kind != KTableWrapper {
+		// In right-to-left containing blocks, the static position is
+		// on the right (CSS 2.1 §10.3.7).
+		x = ph.staticRight - (pbW + box.ML + box.MR + box.W)
+	}
 	if box.Kind == KTableWrapper {
 		c.tableWrapperWidth(box, cbi)
+		if !lok && !rok && ph.hasStaticRight {
+			x = ph.staticRight - box.MarginWidth()
+		}
+		if math.IsNaN(x) {
+			// Positioned from the right: the table width is known now.
+			x = cbX + cbW - right - (pbW + nanTo0(box.ML) + nanTo0(box.MR)) - box.W
+		}
 	}
 	if xFromRight {
 		x -= box.MarginWidth()
@@ -133,6 +145,7 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 
 	box.X, box.Y = x, y
 	var nb *Box
+	var broken *brokenFloat
 	switch {
 	case isReplaced:
 		nb = box
@@ -140,13 +153,28 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 		res := c.flexLayout(box, math.Inf(-1), nil, cb, cbi, true, &absList{}, fixed)
 		nb = res.box
 	default:
+		// Like WeasyPrint, absolutely positioned boxes placed from their
+		// top in the page flow are split at the page end and continued
+		// on the next page.
+		breakable := yMode == "top" && box.Style.Kw(css.PPosition) == "absolute" && c.opaqueBFC == 0 &&
+			c.fn.inColumn == 0 && !c.fn.inArea && !math.IsInf(c.PageBottom, 1) && !isMonolithic(box) &&
+			box.Kind != KTableWrapper
 		saved := c.saveBottom()
-		c.PageBottom = math.Inf(1)
+		bs := math.Inf(-1)
+		if breakable {
+			bs = 0
+		} else {
+			c.PageBottom = math.Inf(1)
+		}
 		c.createBFC()
-		res := c.blockContainerLayout(box, math.Inf(-1), nil, true, &absList{}, fixed, nil, false, cbi)
+		res := c.blockContainerLayout(box, bs, nil, true, &absList{}, fixed, nil, false, cbi)
 		c.finishBFC(res.box)
 		c.restoreBottom(saved)
 		nb = res.box
+		if nb != nil && res.resume != nil && breakable {
+			nb.NoEndDecor = true
+			broken = &brokenFloat{box: box, cb: cb, cbi: cbi, resume: res.resume, abs: true}
+		}
 	}
 	if nb == nil {
 		nb = box
@@ -157,6 +185,10 @@ func (c *Context) absoluteLayout(ph *Box, cb *Box, fixed *absList) {
 	*ph = *nb
 	ph.IsAbsPlaceholder = false
 	ph.AbsSource = ph.Orig
+	if broken != nil {
+		broken.frag = ph
+		c.brokenFloats = append(c.brokenFloats, broken)
+	}
 }
 
 func (c *Context) absShrink(box *Box, avail float64) float64 {

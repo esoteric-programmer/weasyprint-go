@@ -554,6 +554,9 @@ reproduced:
 * Gradients with three or more stops are not interpolated linearly: a
   default color hint at 50% of the whole gradient line is used for every
   segment instead of the middle of each segment.
+* Repeating gradients whose stops are all at the same position are
+  painted with the average color of the stops; here, like in browsers
+  (and web-platform-tests), with the last color.
 * `text-transform: capitalize` uppercases digraphs such as "ǆ" instead of
   using their titlecase form ("ǅ"; "ß" gives "Ss", not "SS").
 * The `cap` unit is the advance width of "O" instead of the cap height.
@@ -596,6 +599,11 @@ reproduced:
   near 180°).
 * With asymmetric `bleed`, the PDF `MediaBox` uses the top bleed at the
   bottom (and the reverse), cropping the page.
+* Floats and absolutely positioned boxes split across pages lose their
+  remaining parts when the in-flow content ends on an earlier page (no
+  page is added for them).
+* `::marker` rules setting `content` (such as `li::marker { content: "→ " }`)
+  make WeasyPrint crash.
 
 ## Architecture
 
@@ -625,6 +633,22 @@ go test -run '^$' -bench . -benchtime 3x   # speed of images and line breaking
 go test -race -run 'Prefetch|Deterministic|Concurrent' . ./internal/images ./internal/otl
 WEASYPRINT_GO_DEBUG=1 weasyprint doc.html out.pdf   # dump the laid-out box tree
 WEASYPRINT_GO_CPUPROFILE=cpu.prof weasyprint doc.html out.pdf
+```
+
+### WeasyPrint's drawing tests
+
+`tools/wpdrawtests` runs the 667 drawing tests of WeasyPrint's own test
+suite (`tests/draw` of the WeasyPrint 70 source distribution) with this
+engine, rasterizing with Poppler instead of Ghostscript. With
+`WPGO_COMPARE=1`, each page is compared with WeasyPrint's own rendering
+(both rasterized the same way) instead of the expected pixels, and both
+images are written to `tests/draw/results`:
+
+```sh
+go build -o /tmp/wpdraw ./tools/wpdrawtests
+cd weasyprint-70.0
+WPGO_COMPARE=1 WPGO_BIN=/tmp/wpdraw PYTHONPATH=/path/to/weasyprint-go/tools/wpdrawtests \
+  pytest -p plugin tests/draw -q -p no:cacheprovider
 ```
 
 ### web-platform-tests
@@ -665,15 +689,15 @@ needing JavaScript excluded (757):
 
 | Directory | Tests | WeasyPrint-Go | WeasyPrint | Only Go passes | Only WeasyPrint passes |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `css/CSS2` | 5933 | 4605 (78%) | 4472 (75%) | 214 | 81 |
-| `css/css-break` | 1191 | 236 (20%) | 171 (14%) | 92 | 27 |
-| `css/css-flexbox` | 958 | 579 (60%) | 588 (61%) | 68 | 77 |
-| `css/css-images` | 425 | 218 (51%) | 107 (25%) | 123 | 12 |
+| `css/CSS2` | 5933 | 4609 (78%) | 4472 (75%) | 207 | 70 |
+| `css/css-break` | 1191 | 240 (20%) | 171 (14%) | 93 | 24 |
+| `css/css-flexbox` | 958 | 591 (62%) | 588 (61%) | 73 | 70 |
+| `css/css-images` | 425 | 228 (54%) | 107 (25%) | 127 | 6 |
 | `css/css-multicol` | 404 | 130 (32%) | 119 (29%) | 21 | 10 |
-| `css/css-page` | 223 | 97 (43%) | 114 (51%) | 16 | 33 |
-| `css/css-sizing` | 572 | 148 (26%) | 138 (24%) | 17 | 7 |
-| `css/css-text` | 1452 | 899 (62%) | 717 (49%) | 207 | 25 |
-| total | 11158 | 6912 (62%) | 6426 (58%) | 758 | 272 |
+| `css/css-page` | 223 | 98 (44%) | 114 (51%) | 17 | 33 |
+| `css/css-sizing` | 572 | 149 (26%) | 138 (24%) | 18 | 7 |
+| `css/css-text` | 1452 | 900 (62%) | 717 (49%) | 208 | 25 |
+| total | 11158 | 6945 (62%) | 6426 (58%) | 764 | 245 |
 
 Browsers pass most of these tests; many failures of both engines are
 features they do not support (vertical writing modes, `contain`,

@@ -733,3 +733,109 @@ func TestMaxContentLeadingSpaceAndConditionalHang(t *testing.T) {
 		t.Errorf("text at %v, want %v (the space does not hang)", tx, s.ContentX())
 	}
 }
+
+// Tables with auto horizontal margins are centered (also when other
+// margins are specified), in both directions.
+func TestTableAutoMarginsCenter(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:200px} body{margin:0} table{border-spacing:0} td{padding:0;width:50px;height:10px}</style>
+<table id=a style="margin:0 auto"><tr><td></td></tr></table>
+<table id=b style="margin:0 auto;direction:rtl"><tr><td></td></tr></table>
+<div dir=rtl><table id=c style="margin:0 10px 0 0"><tr><td></td></tr></table></div>`, nil)
+	b := boxesByID(doc)
+	for _, id := range []string{"a", "b"} {
+		if x := b[id][0].box.Children[0].BorderBoxX(); !near(x, 75) {
+			t.Errorf("table %s at x=%v, want 75 (centered)", id, x)
+		}
+	}
+	if x := b["c"][0].box.Children[0].BorderBoxX(); !near(x, 140) {
+		t.Errorf("right-to-left table at x=%v, want 140", x)
+	}
+}
+
+// Auto margins of flex items take the free space, on both axes, and
+// nested flex containers keep the margins given by the flex algorithm.
+func TestFlexAutoMargins(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:200px} body{margin:0} .f{display:flex;height:50px} .f div{width:20px;height:10px}</style>
+<div class=f><div id=a style="margin:auto"></div></div>
+<div class=f><div></div><div id=b style="margin-left:auto"></div></div>
+<div class=f style="flex-direction:column"><div id=c style="margin:0 auto"></div></div>
+<div class=f style="justify-content:space-between"><span>x</span><nav id=n style="display:flex;width:40px"></nav></div>`, nil)
+	b := boxesByID(doc)
+	if a := b["a"][0].box; !near(a.BorderBoxX(), 90) || !near(a.BorderBoxY(), 20) {
+		t.Errorf("item a at (%v, %v), want (90, 20)", a.BorderBoxX(), a.BorderBoxY())
+	}
+	if x := b["b"][0].box.BorderBoxX(); !near(x, 180) {
+		t.Errorf("item b at x=%v, want 180", x)
+	}
+	if c := b["c"][0].box; !near(c.BorderBoxX(), 90) || !near(c.W, 20) {
+		t.Errorf("column item c at x=%v width %v, want 90 and 20", c.BorderBoxX(), c.W)
+	}
+	if n := b["n"][0].box; !near(n.BorderBoxX(), 160) {
+		t.Errorf("nested flex container at x=%v, want 160 (end of the line)", n.BorderBoxX())
+	}
+}
+
+// A float that does not fit on a page continues on the next one, also in
+// nested formatting contexts, and a box clearing it follows it.
+func TestFloatSplitAcrossPages(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:100px 40px} body{margin:0;font:20px/1 monospace} section{display:flow-root}</style>
+<section><div id=f style="float:left;width:50px">a b c d e f</div><p id=p style="clear:left;margin:0">x</p></section>`, nil)
+	b := boxesByID(doc)
+	if n := len(b["f"]); n != 2 {
+		t.Fatalf("float in %d fragments, want 2", n)
+	}
+	if p := b["p"][0]; p.page != 1 || !near(p.box.Y, 20) {
+		t.Errorf("cleared paragraph on page %d at y=%v, want page 1 at 20", p.page, p.box.Y)
+	}
+}
+
+// Rows that do not fit are split, unless nothing of their cells fits;
+// continued tables with collapsed borders start with half the border above
+// their first row.
+func TestTableRowSplit(t *testing.T) {
+	doc, _ := render(t, `<style>@page{margin:0;size:100px 60px} body{margin:0;font:10px/1 monospace} table{border-collapse:collapse;border-spacing:0} td{padding:0;border:2px solid}</style>
+<table><tr><td style="height:30px">a</td></tr><tr><td id=c>b<br>c<br>d<br>e</td></tr></table>
+<table style="break-before:page"><tr><td style="height:46px">a</td></tr><tr><td id=d style="height:10px">b</td></tr></table>`, nil)
+	b := boxesByID(doc)
+	c := b["c"]
+	if len(c) != 2 || c[0].page != 0 {
+		t.Fatalf("cell in %d fragments starting on page %d, want 2 starting on page 0", len(c), c[0].page)
+	}
+	if d := b["d"][0]; d.page != 3 || !near(d.box.Y, 1) {
+		t.Errorf("moved row on page %d at y=%v, want page 3 at 1 (half of the border)", d.page, d.box.Y)
+	}
+}
+
+// Hard color stops and stops at the same position make sharp edges.
+func TestGradientHardStops(t *testing.T) {
+	render(t, `<style>@page{size:9px 5px;margin:0;background:linear-gradient(to right,blue 3px,blue 3px,red 3px,red 3px)}</style>`, nil)
+	render(t, `<style>@page{size:6px;margin:0;background:radial-gradient(red -30%,blue -10%)}</style>`, nil)
+	render(t, `<style>@page{size:9px 5px;margin:0;background:repeating-linear-gradient(to right,black 3px,black 3px,purple 3px,purple 3px)}</style>`, nil)
+}
+
+// Margin boxes with an empty content are generated; the overflow of the
+// body is applied to the viewport (the body does not clip), and
+// absolutely positioned boxes taller than the page continue on the next.
+func TestPageBoxesAndViewport(t *testing.T) {
+	doc, _ := render(t, `<style>@page{size:100px;margin:20px;@top-left{content:'';background:red}}
+body{overflow:hidden;margin:0;font:10px/1 monospace} div{position:absolute;top:0;width:20px}</style>
+<p>x</p><div id=a>a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br>a<br>a</div>`, nil)
+	margins := 0
+	var root *layout.Box
+	for _, ch := range doc.pages[0].Box.Children {
+		if ch.Kind == layout.KMargin {
+			margins++
+		} else {
+			root = ch
+		}
+	}
+	if margins != 1 {
+		t.Errorf("%d margin boxes, want 1", margins)
+	}
+	if root == nil || !root.ViewportClip {
+		t.Errorf("the root is not clipped by the page area")
+	}
+	if a := boxesByID(doc)["a"]; len(a) != 2 || a[1].page != 1 {
+		t.Errorf("absolutely positioned box in %d fragments, want 2 on two pages", len(a))
+	}
+}

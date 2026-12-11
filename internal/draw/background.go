@@ -165,6 +165,9 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 	if s == nil {
 		return
 	}
+	saved := cv.imageRendering
+	cv.imageRendering = s.Kw(css.PImageRendering)
+	defer func() { cv.imageRendering = saved }()
 	color := s.Color(css.PBackgroundColor)
 	imgs, _ := s.Get(css.PBackgroundImage).([]css.Value)
 	hasImage := false
@@ -181,6 +184,7 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 	repeats, _ := s.Get(css.PBackgroundRepeat).([]css.Repeat)
 	positions, _ := s.Get(css.PBackgroundPosition).([]css.Position)
 	sizes, _ := s.Get(css.PBackgroundSize).([]css.BgSize)
+	attachments, _ := s.Get(css.PBackgroundAttachment).([]string)
 	n := len(imgs)
 	clipOf := func(i int) (rect, [4][2]float64) {
 		if area != nil {
@@ -214,6 +218,15 @@ func (cv *canvas) drawBackgroundStyle(s *css.Style, b *layout.Box, area *rect, p
 		if area != nil && page != nil {
 			// Canvas background: positioned against the root box.
 			origin = boxRect(b, layerValue(origins, i))
+		}
+		if layerValue(attachments, i) == "fixed" && cv.pageBox != nil {
+			// Fixed backgrounds are positioned against the page area (the
+			// whole page for the page background), like in WeasyPrint.
+			if b.Kind == layout.KPage {
+				origin = rect{0, 0, b.MarginWidth(), b.MarginHeight()}
+			} else {
+				origin = contentRect(cv.pageBox)
+			}
 		}
 		cv.c.Save()
 		pathRounded(cv.c, clip, radii)
@@ -374,18 +387,19 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 		if g.ToCorner[0] != "" {
 			// Angle such that the corner's perpendicular passes through the
 			// other corners.
-			a := math.Atan2(rc.w, rc.h)
+			// (The gradient line is perpendicular to the diagonal joining
+			// the two other corners: a = atan(h/w) from the horizontal.)
+			a := math.Atan2(rc.h, rc.w)
 			switch {
 			case g.ToCorner[0] == "right" && g.ToCorner[1] == "top":
-				angle = math.Pi/2 - math.Atan2(rc.h, rc.w)
+				angle = a
 			case g.ToCorner[0] == "right" && g.ToCorner[1] == "bottom":
-				angle = math.Pi/2 + math.Atan2(rc.h, rc.w)
+				angle = math.Pi - a
 			case g.ToCorner[0] == "left" && g.ToCorner[1] == "bottom":
-				angle = 3*math.Pi/2 - math.Atan2(rc.h, rc.w)
+				angle = math.Pi + a
 			default:
-				angle = 3*math.Pi/2 + math.Atan2(rc.h, rc.w)
+				angle = 2*math.Pi - a
 			}
-			_ = a
 		}
 		dx, dy := math.Sin(angle), -math.Cos(angle)
 		length = math.Abs(rc.w*dx) + math.Abs(rc.h*dy)
@@ -435,6 +449,32 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 			return
 		}
 		length = rx
+		big := func(v float64) bool { return math.IsNaN(v) || math.Abs(v) > 1e6 }
+		if !g.Repeating && (big(cx) || big(cy) || big(rx) || big(ry)) {
+			// Huge (or infinite) geometry cannot be drawn precisely: the
+			// box is painted with the color at its center.
+			positions, colors := resolveStops(g.Stops, length)
+			d := rx * math.Hypot((rc.w/2-cx)/rx, (rc.h/2-cy)/ry)
+			col := colors[len(colors)-1]
+			if math.IsNaN(d) || d <= positions[0] {
+				col = colors[0]
+			} else {
+				for i := 0; i+1 < len(positions); i++ {
+					if d < positions[i+1] {
+						t := (d - positions[i]) / (positions[i+1] - positions[i])
+						a, b := colors[i], colors[i+1]
+						col = css.Color{R: a.R + (b.R-a.R)*t, G: a.G + (b.G-a.G)*t, B: a.B + (b.B-a.B)*t, A: a.A + (b.A-a.A)*t}
+						break
+					}
+				}
+			}
+			cv.c.Save()
+			cv.setFill(col)
+			cv.c.Rect(rc.x, rc.y, rc.w, rc.h)
+			cv.c.Fill()
+			cv.c.Restore()
+			return
+		}
 		// Draw as a circle scaled vertically.
 		cv.c.Save()
 		cv.c.Transform(1, 0, 0, ry/rx, rc.x+cx, rc.y+cy)
@@ -446,45 +486,94 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 	if g.Repeating && len(positions) > 1 {
 		first, last := positions[0], positions[len(positions)-1]
 		period := last - first
-		if period > 0 {
-			var np, nh []float64
-			var nc []css.Color
-			for k := math.Floor(-first / period); first+k*period < length && len(np) < 2000; k++ {
-				for i := range positions {
-					if len(np) > 0 {
-						if i == 0 {
-							nh = append(nh, 1)
-						} else {
-							nh = append(nh, hints[i-1])
-						}
+		if period < 1e-9 {
+			// A zero period paints a solid color: the last one, like
+			// browsers (WeasyPrint uses the average color of the stops).
+			cv.c.Save()
+			cv.setFill(colors[len(colors)-1])
+			cv.c.Rect(-1e5, -1e5, 2e5, 2e5)
+			cv.c.Fill()
+			cv.c.Restore()
+			return
+		}
+		var np, nh []float64
+		var nc []css.Color
+		for k := math.Floor(-first / period); first+k*period < length && len(np) < 2000; k++ {
+			for i := range positions {
+				if len(np) > 0 {
+					if i == 0 {
+						nh = append(nh, 1)
+					} else {
+						nh = append(nh, hints[i-1])
 					}
-					np = append(np, positions[i]+k*period)
-					nc = append(nc, colors[i])
 				}
+				np = append(np, positions[i]+k*period)
+				nc = append(nc, colors[i])
 			}
-			positions, colors, hints = np, nc, nh
+		}
+		positions, colors, hints = np, nc, nh
+	}
+	// The gradient segments between stops: the first and last colors are
+	// padded to the gradient line, stops at the same position are hard
+	// color changes.
+	type segment struct {
+		p0, p1 float64
+		c0, c1 css.Color
+		n      float64
+	}
+	var segs []segment
+	// (Like WeasyPrint, the first and last colors are padded on one more
+	// pixel, keeping them when the end stops are hard color changes.)
+	first, last := positions[0], positions[len(positions)-1]
+	lo := first - 1
+	if g.Radial && lo < 0 {
+		lo = 0
+	}
+	if first > lo {
+		segs = append(segs, segment{lo, first, colors[0], colors[0], 1})
+	}
+	for i := 0; i+1 < len(positions); i++ {
+		segs = append(segs, segment{positions[i], positions[i+1], colors[i], colors[i+1], hints[i]})
+	}
+	segs = append(segs, segment{last, last + 1, colors[len(colors)-1], colors[len(colors)-1], 1})
+	kept := segs[:0]
+	for _, sg := range segs {
+		if g.Radial && sg.p1 <= 0 {
+			continue
+		}
+		if g.Radial && sg.p0 < 0 {
+			// Radii can't be negative: the segment starts at the color
+			// of the radius 0.
+			t := math.Pow(-sg.p0/(sg.p1-sg.p0), sg.n)
+			sg.c0 = css.Color{R: sg.c0.R + (sg.c1.R-sg.c0.R)*t, G: sg.c0.G + (sg.c1.G-sg.c0.G)*t,
+				B: sg.c0.B + (sg.c1.B-sg.c0.B)*t, A: sg.c0.A + (sg.c1.A-sg.c0.A)*t}
+			sg.p0, sg.n = 0, 1
+		}
+		if sg.p1-sg.p0 > 1e-9 {
+			kept = append(kept, sg)
 		}
 	}
-	// Normalize to [0, 1] over the gradient line.
-	t0, t1 := positions[0], positions[len(positions)-1]
-	if t1-t0 < 1e-9 {
-		// Single color.
+	segs = kept
+	if len(segs) == 0 {
+		// Single color (in the clipped area): the first one when the
+		// stops are beyond the gradient line (infinite positions).
+		col := colors[len(colors)-1]
+		if positions[0] >= length && !math.IsInf(positions[0], -1) {
+			col = colors[0]
+		}
 		cv.c.Save()
-		cv.setFill(colors[len(colors)-1])
-		cv.c.Rect(rc.x, rc.y, rc.w, rc.h)
+		cv.setFill(col)
+		cv.c.Rect(-1e5, -1e5, 2e5, 2e5)
 		cv.c.Fill()
 		cv.c.Restore()
 		return
 	}
+	t0, t1 := segs[0].p0, segs[len(segs)-1].p1
 	if !g.Radial {
 		x0, y0, x1, y1 := coords[0], coords[1], coords[2], coords[3]
 		f0, f1 := t0/length, t1/length
 		coords = []float64{x0 + (x1-x0)*f0, y0 + (y1-y0)*f0, x0 + (x1-x0)*f1, y0 + (y1-y0)*f1}
 	} else {
-		if t0 < 0 {
-			// Radial gradients can't have negative radii; clamp.
-			t0 = 0
-		}
 		coords = []float64{0, 0, t0, 0, 0, t1}
 	}
 	// Like WeasyPrint: fully transparent stops take the color of their
@@ -493,27 +582,23 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 		c0, c1 []float64
 		n      float64
 	}
-	n := len(colors)
-	colorCouples := make([]couple, n-1)
-	alphaCouples := make([]couple, n-1)
+	n := len(segs)
+	colorCouples := make([]couple, n)
+	alphaCouples := make([]couple, n)
 	alpha := false
-	for i := 0; i+1 < n; i++ {
-		c0, c1 := colors[i], colors[i+1]
-		colorCouples[i] = couple{[]float64{c0.R, c0.G, c0.B}, []float64{c1.R, c1.G, c1.B}, hints[i]}
-		alphaCouples[i] = couple{[]float64{c0.A}, []float64{c1.A}, hints[i]}
-	}
-	for i, c := range colors {
-		if c.A != 1 {
+	for i, sg := range segs {
+		c0, c1 := sg.c0, sg.c1
+		if c0.A == 0 {
+			c0.R, c0.G, c0.B = c1.R, c1.G, c1.B
+		}
+		if c1.A == 0 {
+			c1.R, c1.G, c1.B = c0.R, c0.G, c0.B
+		}
+		if sg.c0.A != 1 || sg.c1.A != 1 {
 			alpha = true
 		}
-		if c.A == 0 {
-			if i > 0 {
-				colorCouples[i-1].c1 = colorCouples[i-1].c0
-			}
-			if i < n-1 {
-				colorCouples[i].c0 = colorCouples[i].c1
-			}
-		}
+		colorCouples[i] = couple{[]float64{c0.R, c0.G, c0.B}, []float64{c1.R, c1.G, c1.B}, sg.n}
+		alphaCouples[i] = couple{[]float64{sg.c0.A}, []float64{sg.c1.A}, sg.n}
 	}
 	for i, ac := range alphaCouples {
 		a0, a1 := ac.c0[0], ac.c1[0]
@@ -522,10 +607,10 @@ func (cv *canvas) drawGradient(g *css.Gradient, rc rect) {
 		}
 	}
 	var bounds, encode []float64
-	for i := 1; i+1 < n; i++ {
-		bounds = append(bounds, (positions[i]-t0)/(t1-t0))
+	for i := 1; i < n; i++ {
+		bounds = append(bounds, (segs[i].p0-t0)/(t1-t0))
 	}
-	for i := 0; i+1 < n; i++ {
+	for i := 0; i < n; i++ {
 		encode = append(encode, 0, 1)
 	}
 	function := func(cs []couple) any {

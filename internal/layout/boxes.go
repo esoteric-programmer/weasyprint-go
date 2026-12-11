@@ -87,6 +87,11 @@ type Box struct {
 
 	// Fragmentation: decorations not drawn at the start / end.
 	NoStartDecor, NoEndDecor bool
+	// forceFragment lays the box out as fragmented (see page layout).
+	forceFragment bool
+	// ViewportClip is set on the root box when the overflow propagated to
+	// the viewport clips: the root is clipped by the page area.
+	ViewportClip bool
 
 	// Outside list marker.
 	Marker *Box
@@ -156,6 +161,10 @@ type Box struct {
 	IsAbsPlaceholder bool
 	// Static position of an absolutely positioned box.
 	StaticX, StaticY float64
+	// staticRight is the right static position of block-level boxes in
+	// right-to-left blocks, if hasStaticRight.
+	staticRight    float64
+	hasStaticRight bool
 	// Laid out from the original box (used to repeat fixed boxes).
 	AbsSource *Box
 	// Outside list marker.
@@ -219,6 +228,14 @@ func (b *Box) Translate(dx, dy float64) {
 	}
 	b.X += dx
 	b.Y += dy
+	if len(b.ColumnPositions) > 0 && dx != 0 {
+		// (A new slice: fragments may share the positions.)
+		pos := make([]float64, len(b.ColumnPositions))
+		for i, p := range b.ColumnPositions {
+			pos[i] = p + dx
+		}
+		b.ColumnPositions = pos
+	}
 	for _, c := range b.Children {
 		c.Translate(dx, dy)
 	}

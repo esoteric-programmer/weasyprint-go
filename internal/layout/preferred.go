@@ -76,11 +76,27 @@ func (c *Context) contentWidth(box *Box, outer, minimum bool) float64 {
 		}
 		width = math.Max(0, width)
 	} else {
+		// Floats leading inline content were in the same line as that
+		// content before the anonymous block was created (see
+		// fixupBlockContainer): their widths add up to its max-content.
+		floats := 0.0
 		for _, ch := range box.Children {
 			if ch.IsAbsolutelyPositioned() || ch.RunningName != "" {
 				continue
 			}
-			width = math.Max(width, c.contentWidth(ch, true, minimum))
+			w := c.contentWidth(ch, true, minimum)
+			if !minimum {
+				if ch.IsFloated() {
+					floats += w
+					w = floats
+				} else if ch.Anonymous && ch.Kind == KBlock {
+					w += floats
+					floats = 0
+				} else {
+					floats = 0
+				}
+			}
+			width = math.Max(width, w)
 		}
 	}
 	return adjustWidth(box, outer, width)

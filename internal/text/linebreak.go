@@ -45,6 +45,7 @@ const (
 	clEB                // emoji base (ideographic, takes modifiers)
 	clEM                // emoji modifier (ideographic)
 	clIN                // inseparable (leaders, ellipsis)
+	clSY                // symbols allowing a break after (slash)
 )
 
 // lbRange gives the line breaking class of a range of code points.
@@ -58,6 +59,9 @@ type lbRange struct {
 func classify(r rune) lbClass {
 	if r == 0x00ad {
 		return clSH // a break shows a hyphen
+	}
+	if r == '/' {
+		return clSY
 	}
 	lo, hi := 0, len(lbRanges)
 	for lo < hi {
@@ -172,8 +176,8 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			b = BreakNone
 		case before == clWJ || after == clWJ || before == clGL || after == clGL:
 			b = BreakNone
-		case after == clCL || after == clEX || after == clIS:
-			b = BreakNone
+		case after == clCL || after == clEX || after == clIS || after == clSY:
+			b = BreakNone // LB13
 		case before == clSP:
 			// Break after spaces unless the preceding non-space forbids it.
 			if beforeSP == clOP {
@@ -215,6 +219,10 @@ func Breaks(runes []rune, opt BreakOptions) []Break {
 			b = BreakNone // LB24
 		case before == clIS && after == clOP:
 			b = BreakAllowed
+		case before == clSY && after == clNU:
+			b = BreakNone // LB25
+		case before == clSY && (after == clAL || after == clID):
+			b = BreakAllowed // LB31 (URLs break after slashes)
 		case before == clIS && after == clNU && !(i >= 2 && cls[i-2] == clNU):
 			b = BreakAllowed
 		case before == clCL && runes[i-1] == '}' && (after == clAL || after == clNU):

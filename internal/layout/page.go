@@ -77,6 +77,7 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 	c.LastStringSets = map[string]string{}
 	c.fn = footnotes{enabled: c.Builder != nil && c.Builder.HasFootnotes, state: map[*Box]fnState{}, claim: map[*Box]int{}}
 	contentDone := false
+	floatsOnly := false
 	stalled := 0
 	for index := 0; index < 100000; index++ {
 		side := "right"
@@ -108,6 +109,7 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 		c.PageIndex = index
 		c.excluded = nil
 		c.bfcStack = nil
+		c.curBFC, c.opaqueBFC = nil, 0
 		c.pageRunning = map[string][]*Box{}
 		c.PageBottom = page.ContentY() + page.H
 		c.PageTop = page.ContentY()
@@ -126,13 +128,95 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 		}
 		c.forcedBreak = forced && index > 0
 		abs, fixed := &absList{}, &absList{}
-		r := root
-		r.X, r.Y = page.ContentX(), page.ContentY()
-		cbi := cbInfo{W: page.W, H: page.H, Root: true, Style: style}
-		res := c.blockLevelLayout(r, 0, skip, page, cbi, true, abs, fixed, nil, false)
-		if res.box != nil {
-			page.Children = append(page.Children, res.box)
+		// Floats broken on the previous page continue at the top.
+		// (They are excluded shapes of the root formatting context.)
+		pending := c.brokenFloats
+		c.brokenFloats = nil
+		var continued []*Box
+		c.seededExcluded = nil
+		var absCont []*Box
+		for _, bf := range pending {
+			fb := bf.box.Copy()
+			fb.Y = page.ContentY()
+			if bf.abs {
+				// A continued absolutely positioned box: at the top of
+				// the page, painted as a child of the page.
+				fb.MT = 0
+				if fb.Style.IsAuto(css.PHeight) {
+					fb.H = math.NaN()
+				}
+				c.pushBFC(fb)
+				res := c.blockContainerLayout(fb, 0, bf.resume, true, abs, fixed, nil, false, bf.cbi)
+				c.finishBFC(res.box)
+				if res.box != nil {
+					res.box.NoStartDecor = true
+					absCont = append(absCont, res.box)
+					if res.resume != nil {
+						res.box.NoEndDecor = true
+						c.brokenFloats = append(c.brokenFloats, &brokenFloat{frag: res.box, box: bf.box, cb: bf.cb, cbi: bf.cbi, resume: res.resume, abs: true})
+					}
+				}
+				continue
+			}
+			if bf.ctx == nil {
+				continued = append(continued, c.floatLayoutSkip(fb, bf.cb, bf.cbi, abs, fixed, 0, bf.resume))
+				continue
+			}
+			// A float of a nested formatting context is an excluded shape
+			// of that context when it is laid out again on this page.
+			c.pushBFC(bf.ctx)
+			c.excluded = c.seededExcluded[bf.ctx]
+			f := c.floatLayoutSkip(fb, bf.cb, bf.cbi, abs, fixed, 0, bf.resume)
+			if c.seededExcluded == nil {
+				c.seededExcluded = map[*Box][]*Box{}
+			}
+			c.seededExcluded[bf.ctx] = c.excluded
+			c.finishBFC(nil)
+			continued = append(continued, f)
 		}
+		var res blockResult
+		if floatsOnly {
+			res.resume = skip
+		} else {
+			r := root
+			r.X, r.Y = page.ContentX(), page.ContentY()
+			cbi := cbInfo{W: page.W, H: page.H, Root: true, Style: style}
+			// (A page starting with continued floats is not empty.)
+			res = c.blockLevelLayout(r, 0, skip, page, cbi, len(continued)+len(absCont) == 0, abs, fixed, nil, false)
+		}
+		if res.box == nil && !floatsOnly && len(continued)+len(absCont) > 0 {
+			// Only continued floats fit on this page: lay out the boxes
+			// being resumed empty, covering the page (like WeasyPrint).
+			r := root.Copy()
+			parent := r
+			for s := skip; len(s) == 1; {
+				var i int
+				var next Skip
+				for k, v := range s {
+					i, next = k, v
+				}
+				if i >= len(parent.Children) || !isFlowBlockContainer(parent.Children[i]) {
+					break
+				}
+				ch := parent.Children[i].Copy()
+				parent.Children[i] = ch
+				parent, s = ch, next
+			}
+			parent.Children = nil
+			parent.forceFragment = true
+			r.X, r.Y = page.ContentX(), page.ContentY()
+			cbi := cbInfo{W: page.W, H: page.H, Root: true, Style: style}
+			res = c.blockLevelLayout(r, 0, skip, page, cbi, true, abs, fixed, nil, false)
+			res.resume = skip
+			res.next = nextPage{Break: "any"}
+		}
+		if res.box != nil {
+			res.box.Children = append(continued, res.box.Children...)
+			page.Children = append(page.Children, res.box)
+		} else {
+			page.Children = append(page.Children, continued...)
+		}
+		page.Children = append(page.Children, absCont...)
 		for _, a := range abs.boxes {
 			c.absoluteLayout(a, page, fixed)
 		}
@@ -156,7 +240,15 @@ func (c *Context) LayoutDocument(root *Box) []*Page {
 		c.collectStringSets(page, p)
 		p.Running = c.pageRunning
 		pages = append(pages, p)
-		if res.resume == nil {
+		if floatsOnly || res.resume == nil {
+			if len(c.brokenFloats) > 0 {
+				// The in-flow content is done, broken floats are not.
+				floatsOnly = true
+				nextBreak = "any"
+				continue
+			}
+		}
+		if res.resume == nil || floatsOnly {
 			if len(c.fn.reported) == 0 {
 				break
 			}
@@ -345,7 +437,8 @@ func (c *Context) marginContent(style *css.Style, ev *marginEval) []*Box {
 	if items == nil {
 		return nil
 	}
-	var out []*Box
+	// (A margin box with an empty content is generated.)
+	out := []*Box{}
 	var buf strings.Builder
 	flush := func() {
 		if buf.Len() > 0 {
@@ -575,4 +668,10 @@ func (c *Context) marginBoxMaxWidth(s *marginSpec) float64 {
 
 func (c *Context) marginBoxMaxHeight(s *marginSpec, _ any, avail float64) float64 {
 	return avail / 3
+}
+
+// isFlowBlockContainer reports whether box is a block container laid out
+// in the normal block flow.
+func isFlowBlockContainer(box *Box) bool {
+	return box.Kind == KBlock && box.IsInNormalFlow() && !box.IsAbsPlaceholder
 }

@@ -384,7 +384,10 @@ func (cv *canvas) paintImage(im *images.Image, x, y, w, h float64) {
 		cv.drawEPS(im, x, y, w, h)
 		return
 	}
-	ref := cv.r.imageRef(im, true)
+	// Like WeasyPrint, only images with image-rendering: auto are
+	// interpolated.
+	interpolate := cv.imageRendering == "" || cv.imageRendering == "auto"
+	ref := cv.r.imageRef(im, interpolate)
 	cv.r.useImageAt(im, w, h, cv.c.CTM())
 	name := fmt.Sprintf("Im%d", int(ref))
 	cv.xobjects[name] = ref
@@ -442,6 +445,9 @@ func (cv *canvas) drawReplacedContent(b *layout.Box) {
 	cv.c.Save()
 	pathRounded(cv.c, cr, radiiFor(b, "content-box"))
 	cv.c.Clip()
+	saved := cv.imageRendering
+	cv.imageRendering = b.Style.Kw(css.PImageRendering)
 	cv.paintImage(b.Image, cr.x+px, cr.y+py, w, h)
+	cv.imageRendering = saved
 	cv.c.Restore()
 }

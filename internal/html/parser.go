@@ -735,6 +735,13 @@ func (p *parser) start(tok token) {
 		}
 		p.ensureBody()
 	}
+	// A table started directly in a table structure (not in a cell or a
+	// caption) closes the current table: the new one is its next sibling.
+	if cur := p.current().Tag; tag == "table" && (cur == "table" || cur == "tbody" || cur == "thead" || cur == "tfoot" || cur == "tr" || cur == "colgroup") {
+		if i := p.inScope("table"); i >= 0 {
+			p.popTo(i)
+		}
+	}
 
 	switch {
 	case closesP[tag]:

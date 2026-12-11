@@ -453,6 +453,28 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 			ms = sumMain
 		}
 		free := ms - sumMain
+		// Auto margins on the main axis take the free space before
+		// justify-content.
+		if free > 0 && resume == nil && skip == nil {
+			autos := 0
+			for _, it := range line {
+				a, b := mainAutoMargins(it.laid, column)
+				if a {
+					autos++
+				}
+				if b {
+					autos++
+				}
+			}
+			if autos > 0 {
+				per := free / float64(autos)
+				for _, it := range line {
+					a, b := mainAutoMargins(it.laid, column)
+					growMargins(it.laid, column, a, b, per)
+				}
+				free = 0
+			}
+		}
 		start, between := 0.0, 0.0
 		jc := box.Style.Kw(css.PJustifyContent)
 		if free > 0 {
@@ -495,6 +517,13 @@ func (c *Context) flexLayout(box *Box, bottomSpace float64, skip Skip, cb *Box, 
 			}
 			itemCross = outerCross
 			off := 0.0
+			// Auto margins on the cross axis take the free space instead
+			// of align-self.
+			if ca, cb := mainAutoMargins(b, !column); (ca || cb) && lc-itemCross > 0 && resume == nil && skip == nil {
+				growMargins(b, !column, ca, cb, (lc-itemCross)/float64(btoi(ca)+btoi(cb)))
+				align = "flex-start"
+				itemCross = lc
+			}
 			switch align {
 			case "flex-end", "end", "self-end":
 				off = lc - itemCross
@@ -799,8 +828,9 @@ func (c *Context) flexItemCrossWidth(b *Box, container *Box) float64 {
 	if w := specifiedWidth(b, container.W); !math.IsNaN(w) {
 		return w
 	}
-	avail := math.Max(0, container.W-b.ML-b.MR-b.PL-b.PR-b.BL-b.BR)
-	if a := flexAlign(b, container); a == "normal" || a == "stretch" {
+	avail := math.Max(0, container.W-nanTo0(b.ML)-nanTo0(b.MR)-b.PL-b.PR-b.BL-b.BR)
+	// (Items with auto margins are not stretched.)
+	if a := flexAlign(b, container); (a == "normal" || a == "stretch") && !b.Style.IsAuto(css.PMarginLeft) && !b.Style.IsAuto(css.PMarginRight) {
 		return avail
 	}
 	return c.shrinkToFit(b, avail)
@@ -948,6 +978,9 @@ func (c *Context) layoutFlexItem(orig *Box, w, h float64, cbi cbInfo) *Box {
 		}
 		return b
 	case KFlex, KGrid:
+		// The flex algorithm decides the margins of the item: they are not
+		// resolved again against the container (filling its line).
+		ml, mr := b.ML, b.MR
 		var res blockResult
 		if b.Kind == KGrid {
 			res = c.gridLayout(b, math.Inf(-1), nil, nil, cbi, true, &absList{}, &absList{})
@@ -955,6 +988,7 @@ func (c *Context) layoutFlexItem(orig *Box, w, h float64, cbi cbInfo) *Box {
 			res = c.flexLayout(b, math.Inf(-1), nil, nil, cbi, true, &absList{}, &absList{})
 		}
 		if res.box != nil {
+			res.box.ML, res.box.MR = nanTo0(ml), nanTo0(mr)
 			return res.box
 		}
 		return b
@@ -973,4 +1007,49 @@ func (c *Context) layoutFlexItem(orig *Box, w, h float64, cbi cbInfo) *Box {
 		nb.H = h
 	}
 	return nb
+}
+
+// mainAutoMargins reports whether the margins of b on the main axis of a
+// row (or column) flex container are auto: start and end.
+func mainAutoMargins(b *Box, column bool) (bool, bool) {
+	if b.Style == nil {
+		return false, false
+	}
+	if column {
+		return b.Style.IsAuto(css.PMarginTop), b.Style.IsAuto(css.PMarginBottom)
+	}
+	return b.Style.IsAuto(css.PMarginLeft), b.Style.IsAuto(css.PMarginRight)
+}
+
+// growMargins adds d to the start and/or end margins of a laid out box
+// on an axis, moving its content with its start margin.
+func growMargins(b *Box, column, start, end bool, d float64) {
+	if column {
+		if start {
+			b.MT += d
+			for _, ch := range b.Children {
+				ch.Translate(0, d)
+			}
+		}
+		if end {
+			b.MB += d
+		}
+		return
+	}
+	if start {
+		b.ML += d
+		for _, ch := range b.Children {
+			ch.Translate(d, 0)
+		}
+	}
+	if end {
+		b.MR += d
+	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

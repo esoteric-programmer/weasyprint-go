@@ -108,8 +108,12 @@ func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi 
 		col.Anchor, col.BookmarkLevel, col.StringSets = "", 0, nil
 		return col
 	}
+	// lastMargin is the bottom margin at the end of the content, in the
+	// last column of the last layout.
+	lastMargin := 0.0
 	// layoutColumns tries to fit content in n columns of height h.
 	layoutColumns := func(h float64, commit bool) ([]*Box, Skip, float64) {
+		lastMargin = 0
 		savedExcl := c.excluded
 		var snap *fnSnapshot
 		if !commit {
@@ -180,7 +184,8 @@ func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi 
 			if res.resume == nil {
 				// Columns are formatting contexts: the bottom margin of
 				// their last child is inside them.
-				res.box.H += math.Max(0, collapseMargins(res.adjoining))
+				lastMargin = math.Max(0, collapseMargins(res.adjoining))
+				res.box.H += lastMargin
 			}
 			cols = append(cols, res.box)
 			used = math.Max(used, res.box.H)
@@ -218,9 +223,21 @@ func (c *Context) columnsLayoutIn(box *Box, bottomSpace float64, skip Skip, cbi 
 			// Content fits columns of height h when nothing is left and
 			// nothing overflows them.
 			// (Columns ending with a break fill their height.)
+			// (The bottom margin ending the content may overflow.)
 			fits := func(h float64) bool {
 				cols, rs, _ := layoutColumns(h, false)
-				return rs == nil && (len(cols) == 0 || cols[len(cols)-1].H <= h+1e-6)
+				if rs != nil {
+					return false
+				}
+				if len(cols) == 0 {
+					return true
+				}
+				last := cols[len(cols)-1]
+				used := last.H - lastMargin
+				if ch := findLastInFlowChild(last.Children); ch != nil && ch.Kind != KLine {
+					used = math.Min(used, ch.Y+ch.MT+ch.BorderHeight()-last.ContentY())
+				}
+				return used <= h+1e-6
 			}
 			if fits(lo) {
 				hi = lo

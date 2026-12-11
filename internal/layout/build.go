@@ -63,7 +63,45 @@ func (b *Builder) Build(doc *html.Node) *Box {
 	}
 	fixupBlockContainer(b, r)
 	b.firstPseudos(r, nil, nil)
+	propagateBodyOverflow(r)
 	return r
+}
+
+// propagateBodyOverflow applies the overflow of the root element, or of
+// the body when the root's overflow is visible, to the viewport (CSS
+// Overflow 3 §3.3, like WeasyPrint): the box itself does not clip, the
+// root element is clipped by the page area instead.
+func propagateBodyOverflow(root *Box) {
+	if root.Style == nil {
+		return
+	}
+	chosen := root
+	if root.Element != nil && root.Element.Tag == "html" && root.Style.Kw(css.POverflow) == "visible" {
+		var find func(b *Box) *Box
+		find = func(b *Box) *Box {
+			for _, ch := range b.Children {
+				if ch.Element != nil && ch.Element.Tag == "body" && !ch.Anonymous && ch.Style != nil {
+					return ch
+				}
+				if ch.Anonymous || ch.Kind == KLine {
+					if f := find(ch); f != nil {
+						return f
+					}
+				}
+			}
+			return nil
+		}
+		if body := find(root); body != nil {
+			chosen = body
+		}
+	}
+	if chosen.Style.Kw(css.POverflow) == "visible" {
+		return
+	}
+	root.ViewportClip = true
+	st := chosen.Style.Copy()
+	st.Set(css.POverflow, css.Keyword("visible"))
+	chosen.Style = st
 }
 
 func (b *Builder) warn(s string) {

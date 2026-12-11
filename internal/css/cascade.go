@@ -1011,7 +1011,12 @@ func (ctx *computeCtx) computeValue(id PropID, v Value, c *cascaded) Value {
 		return ctx.length(v.(Length), ctx.fontSize)
 	case PBorderTopColor, PBorderRightColor, PBorderBottomColor, PBorderLeftColor,
 		POutlineColor, PTextDecorationColor, PColumnRuleColor, PBackgroundColor:
-		return ctx.color(v)
+		// currentcolor computes to itself (CSS Color 4): it is resolved
+		// with the color of the element using it, also when inherited.
+		if ld, ok := v.(LightDark); ok {
+			v = ld.Choose(ctx.style.vals[PColorScheme])
+		}
+		return v
 	case PClip:
 		if r, ok := v.(ClipRect); ok {
 			for i, l := range r {

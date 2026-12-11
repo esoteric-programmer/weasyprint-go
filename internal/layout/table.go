@@ -566,18 +566,49 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 	}
 	table.ColumnPositions = positions
 	isStart := skip == nil
-	if !isStart {
+	// Like WeasyPrint, tables with a repeated header or footer keep their
+	// top or bottom decoration when they are split.
+	hasHeader, hasFooter := false, false
+	for _, g := range table.Children {
+		if g.Kind == KRowGroup && g.IsHeader {
+			hasHeader = true
+		}
+		if g.Kind == KRowGroup && g.IsFooter {
+			hasFooter = true
+		}
+	}
+	if !isStart && !hasHeader {
 		table.BT, table.PT = 0, 0
+	}
+	startGroup, groupSkip := 0, Skip(nil)
+	if !isStart {
+		startGroup, groupSkip = skipFirst(skip)
+	}
+	if !isStart && ti.collapse != nil && !hasHeader && startGroup < len(table.Children) {
+		// Like WeasyPrint: with collapsed borders, a continued table
+		// without header and split cells starts with half the border
+		// above its first row.
+		rowIdx, cellSkip := skipFirst(groupSkip)
+		if g := table.Children[startGroup]; cellSkip == nil && rowIdx < len(g.Children) {
+			row := g.Children[rowIdx]
+			r, ok := ti.collapse.rowIndex[row.Original()]
+			if !ok {
+				r, ok = ti.collapse.rowIndex[row]
+			}
+			if ok && r < len(ti.collapse.horizontal) {
+				w := 0.0
+				for _, b := range ti.collapse.horizontal[r] {
+					w = math.Max(w, ti.collapse.width(b))
+				}
+				table.BT = w / 2
+			}
+		}
 	}
 	posY := table.ContentY()
 	// The spacing before the first row is not repeated on continuation
 	// fragments (WeasyPrint slices it with the top border).
 	if ti.spacingV > 0 && isStart {
 		posY += ti.spacingV
-	}
-	startGroup, groupSkip := 0, Skip(nil)
-	if !isStart {
-		startGroup, groupSkip = skipFirst(skip)
 	}
 	var header, footer *Box
 	for _, g := range table.Children {
@@ -675,9 +706,9 @@ func (c *Context) tableLayout(table *Box, bottomSpace float64, skip Skip, wrappe
 	}
 	placeColumns(colGroups, positions, ti.colWidths, initialPosY, math.Max(0, colsH))
 	nt := table.CopyWith(newChildren)
-	nt.NoStartDecor = !isStart || table.NoStartDecor
+	nt.NoStartDecor = (!isStart && !hasHeader) || table.NoStartDecor
 	nt.Collapse = ti.collapse
-	if resume != nil {
+	if resume != nil && !hasFooter {
 		nt.NoEndDecor = true
 		nt.PB, nt.BB = 0, 0
 	}
@@ -778,17 +809,23 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 			rowH = v
 		}
 		continuing := ri == start && rowSkip != nil
+		// Like WeasyPrint, split cells continued below a repeated header
+		// start after the collapsed bottom border of the header.
+		cellY := posY
+		if continuing && ti.collapse != nil {
+			cellY += collapsedHeaderBottom(table, ti.collapse)
+		}
 		for ci, cell := range row.Children {
 			var nc *Box
 			if continuing {
 				cs, has := rowSkip[ci]
-				nc, _ = c.layoutCellPagedInf(cell, table, ti, posY, cs, !has, abs, fixed)
+				nc, _ = c.layoutCellPagedInf(cell, table, ti, cellY, cs, !has, abs, fixed)
 			} else {
 				nc = c.layoutCell(cell, table, ti, posY, abs, fixed)
 			}
 			cells = append(cells, nc)
 			if cell.Rowspan <= 1 {
-				rowH = math.Max(rowH, nc.BorderHeight())
+				rowH = math.Max(rowH, nc.Y-posY+nc.BorderHeight())
 			}
 		}
 		if continuing {
@@ -822,9 +859,15 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 		// Page break check.
 		if c.overflowsPage(bottomSpace, posY+rowH+ti.spacingV) {
 			canMove := len(out) > 0 || !pageIsEmpty
-			fitsFreshPage := rowH <= c.PageBottom-c.PageTop-bottomSpace
 			avoid := row.Style.Kw(css.PBreakInside) != "auto"
-			if canMove && (avoid || (fitsFreshPage && !continuing)) {
+			for _, cell := range row.Children {
+				if cell.Style.Kw(css.PBreakInside) != "auto" {
+					avoid = true
+				}
+			}
+			// Like WeasyPrint, rows that overflow are split, unless they
+			// avoid breaks inside them.
+			if canMove && avoid {
 				c.removePlaceholders(cells, abs, fixed)
 				if len(out) == 0 {
 					return nil, 0, nil, 0
@@ -847,7 +890,9 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 					if continuing {
 						cs, has = rowSkip[ci]
 					}
-					nc, rs := c.layoutCellPaged(cell, table, ti, posY, cs, true, !has, bottomSpace, abs, fixed)
+					c.cellPageNotEmpty = len(out) > 0
+					nc, rs := c.layoutCellPaged(cell, table, ti, cellY, cs, true, !has, bottomSpace, abs, fixed)
+					c.cellPageNotEmpty = false
 					cells = append(cells, nc)
 					if rs != nil {
 						cellSkips[ci] = rs
@@ -856,7 +901,35 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 						nc.CellBroken = true
 					}
 				}
+				unbroken := 0.0
+				for _, nc := range cells {
+					unbroken = math.Max(unbroken, nc.BorderHeight())
+				}
+				// (Moving helps when rows precede, or when the row fits on
+				// a fresh page; repeated headers stay above it anyway.)
+				helps := len(out) > 0 || rowH <= c.PageBottom-c.PageTop-bottomSpace
+				if canMove && helps && (allCellsEmpty(cells) || (len(cellSkips) == 0 && c.overflowsPage(bottomSpace, posY+unbroken+ti.spacingV))) {
+					// No cell content fits: move the row.
+					c.removePlaceholders(cells, abs, fixed)
+					if len(out) == 0 {
+						return nil, 0, nil, 0
+					}
+					if continuing {
+						resume = Skip{ri: rowSkip}
+					} else {
+						resume = Skip{ri: nil}
+					}
+					break
+				}
 				if len(cellSkips) > 0 {
+					// Like WeasyPrint, all the cells of a split row lose
+					// their bottom decoration.
+					for _, nc := range cells {
+						if !nc.NoEndDecor {
+							nc.NoEndDecor = true
+							nc.BB, nc.PB = 0, 0
+						}
+					}
 					rowH = math.Max(0, c.PageBottom-bottomSpace-posY)
 					heights[ri] = rowH
 					nr.H = rowH
@@ -882,6 +955,11 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 			break
 		}
 	}
+	// Baseline alignment of cells in each row (with the cell heights
+	// before they are stretched to the row height, like WeasyPrint).
+	for _, l := range out {
+		alignBaselines(l.cells)
+	}
 	// Final heights and vertical alignment of cells.
 	for li, l := range out {
 		ri := indexOfRow(rows, l.row.Original())
@@ -903,10 +981,6 @@ func (c *Context) layoutRowGroupPaged(g, table *Box, ti *tableInfo, y float64, s
 		}
 		l.row.Children = l.cells
 		ng.Children = append(ng.Children, l.row)
-	}
-	// Baseline alignment of cells in each row.
-	for _, l := range out {
-		alignBaselines(l.cells)
 	}
 	total := posY - y
 	ng.H = math.Max(0, total-ti.spacingV)
@@ -972,6 +1046,7 @@ func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, sk
 	if empty {
 		nc.Children = nil
 		nc.NoStartDecor = true
+		nc.BT, nc.PT = 0, 0
 		nc.H = 0
 		nc.CellEmpty = true
 		return nc, nil
@@ -985,7 +1060,9 @@ func (c *Context) layoutCellPaged(cell, table *Box, ti *tableInfo, y float64, sk
 		c.PageBottom = math.Inf(1)
 	}
 	c.createBFC()
-	res := c.blockContainerLayout(nc, bs, skip, true, abs, fixed, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
+	// (Like WeasyPrint, the content of cells split below other rows is
+	// not forced on the page: the cell is empty when nothing fits.)
+	res := c.blockContainerLayout(nc, bs, skip, !(constrained && c.cellPageNotEmpty), abs, fixed, nil, false, cbInfo{W: table.W, HAuto: true, Style: table.Style})
 	c.finishBFC(res.box)
 	c.restoreBottom(saved)
 	out := res.box
@@ -1155,6 +1232,7 @@ type collapsedBorders struct {
 	vertical [][]borderSpec
 	cellPos  map[*Box][2]int // cell → (global row, col)
 	rowIndex map[*Box]int
+	rtl      bool
 }
 
 func sideSpec(s *css.Style, side int, prio int) borderSpec {
@@ -1168,6 +1246,13 @@ func sideSpec(s *css.Style, side int, prio int) borderSpec {
 
 func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 	cb := &collapsedBorders{ncols: ncols, cellPos: map[*Box][2]int{}, rowIndex: map[*Box]int{}}
+	// The grid is in logical order: in right-to-left tables, the start
+	// of the rows is their right side.
+	cb.rtl = table.Style.Kw(css.PDirection) == "rtl"
+	startSide, endSide := 3, 1
+	if cb.rtl {
+		startSide, endSide = 1, 3
+	}
 	type rowInfo struct {
 		row   *Box
 		group *Box
@@ -1203,8 +1288,8 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 		set(&cb.horizontal[nr][c], sideSpec(ts, 2, 0))
 	}
 	for r := 0; r < nr; r++ {
-		set(&cb.vertical[r][0], sideSpec(ts, 3, 0))
-		set(&cb.vertical[r][ncols], sideSpec(ts, 1, 0))
+		set(&cb.vertical[r][0], sideSpec(ts, startSide, 0))
+		set(&cb.vertical[r][ncols], sideSpec(ts, endSide, 0))
 	}
 	// Column groups, then columns (GridX and Span set by assignGrid).
 	edges := func(st *css.Style, gx, span, prio int) {
@@ -1213,8 +1298,8 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 		}
 		end := min(gx+span, ncols)
 		for r := 0; r < nr; r++ {
-			set(&cb.vertical[r][gx], sideSpec(st, 3, prio))
-			set(&cb.vertical[r][end], sideSpec(st, 1, prio))
+			set(&cb.vertical[r][gx], sideSpec(st, startSide, prio))
+			set(&cb.vertical[r][end], sideSpec(st, endSide, prio))
 		}
 		for c := gx; c < end; c++ {
 			set(&cb.horizontal[0][c], sideSpec(st, 0, prio))
@@ -1248,8 +1333,8 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 			set(&cb.horizontal[last+1][c], sideSpec(g.Style, 2, 3))
 		}
 		for r := first; r <= last; r++ {
-			set(&cb.vertical[r][0], sideSpec(g.Style, 3, 3))
-			set(&cb.vertical[r][ncols], sideSpec(g.Style, 1, 3))
+			set(&cb.vertical[r][0], sideSpec(g.Style, startSide, 3))
+			set(&cb.vertical[r][ncols], sideSpec(g.Style, endSide, 3))
 		}
 		for _, row := range g.Children {
 			cb.rowIndex[row] = ri
@@ -1257,8 +1342,8 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 				set(&cb.horizontal[ri][c], sideSpec(row.Style, 0, 4))
 				set(&cb.horizontal[ri+1][c], sideSpec(row.Style, 2, 4))
 			}
-			set(&cb.vertical[ri][0], sideSpec(row.Style, 3, 4))
-			set(&cb.vertical[ri][ncols], sideSpec(row.Style, 1, 4))
+			set(&cb.vertical[ri][0], sideSpec(row.Style, startSide, 4))
+			set(&cb.vertical[ri][ncols], sideSpec(row.Style, endSide, 4))
 			ri++
 		}
 	}
@@ -1281,10 +1366,10 @@ func computeCollapsedBorders(table *Box, ncols int) *collapsedBorders {
 			}
 			for rr := r; rr < r+rs && rr < nr; rr++ {
 				if cell.GridX < ncols+1 {
-					set(&cb.vertical[rr][cell.GridX], sideSpec(cell.Style, 3, 5))
+					set(&cb.vertical[rr][cell.GridX], sideSpec(cell.Style, startSide, 5))
 				}
 				if cell.GridX+cs <= ncols {
-					set(&cb.vertical[rr][cell.GridX+cs], sideSpec(cell.Style, 1, 5))
+					set(&cb.vertical[rr][cell.GridX+cs], sideSpec(cell.Style, endSide, 5))
 				}
 			}
 		}
@@ -1308,6 +1393,9 @@ func (cb *collapsedBorders) tableBorders() (float64, float64, float64, float64) 
 	if cb.nrows > 0 {
 		l = cb.width(cb.vertical[0][0])
 		r = cb.width(cb.vertical[0][cb.ncols])
+	}
+	if cb.rtl {
+		l, r = r, l
 	}
 	return t / 2, r / 2, b / 2, l / 2
 }
@@ -1340,6 +1428,9 @@ func (cb *collapsedBorders) cellBorders(cell *Box) (float64, float64, float64, f
 		if c+cs <= cb.ncols {
 			rt = math.Max(rt, cb.width(cb.vertical[y][c+cs]))
 		}
+	}
+	if cb.rtl {
+		l, rt = rt, l
 	}
 	return t / 2, rt / 2, b / 2, l / 2
 }
@@ -1375,6 +1466,9 @@ func (cb *collapsedBorders) CellEdges(cell *Box) [4]BorderEdge {
 		if c+cs <= cb.ncols {
 			out[1] = conv(cb.vertical[r][c+cs])
 		}
+	}
+	if cb.rtl {
+		out[1], out[3] = out[3], out[1]
 	}
 	return out
 }
@@ -1561,4 +1655,33 @@ func (cb *collapsedBorders) CollapsedSegments(t *Box) []CollapsedSegment {
 		}
 	}
 	return out
+}
+
+// allCellsEmpty reports whether no cell has floated or in-flow content.
+func allCellsEmpty(cells []*Box) bool {
+	for _, cl := range cells {
+		for _, ch := range cl.Children {
+			if (ch.IsInNormalFlow() || ch.IsFloated()) && !ch.IsAbsPlaceholder {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// collapsedHeaderBottom returns the width of the collapsed border below
+// the header of a table that is inside the header (0 without header).
+func collapsedHeaderBottom(table *Box, cb *collapsedBorders) float64 {
+	for _, g := range table.Children {
+		if g.Kind != KRowGroup || !g.IsHeader || len(g.Children) == 0 {
+			continue
+		}
+		w := 0.0
+		for _, cell := range g.Children[len(g.Children)-1].Children {
+			_, _, b, _ := cb.cellBorders(cell)
+			w = math.Max(w, b)
+		}
+		return w
+	}
+	return 0
 }

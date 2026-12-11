@@ -90,3 +90,15 @@ func TestBreaksInseparableAndPostfix(t *testing.T) {
 		}
 	}
 }
+
+// URLs can break after slashes (not before them, nor between a slash and
+// a number).
+func TestBreaksAfterSlash(t *testing.T) {
+	s := []rune("a/b x/1 c//d")
+	b := Breaks(s, BreakOptions{})
+	for i, want := range map[int]Break{2: BreakAllowed, 6: BreakNone, 1: BreakNone, 10: BreakNone, 11: BreakAllowed} {
+		if b[i] != want {
+			t.Errorf("break before %q (%d) is %v, want %v", s[i], i, b[i], want)
+		}
+	}
+}

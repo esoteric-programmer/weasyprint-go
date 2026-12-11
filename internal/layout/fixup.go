@@ -143,6 +143,29 @@ func fixupBlockContainer(b *Builder, box *Box) {
 		}
 	}
 	if !hasBlock {
+		// Like WeasyPrint, a float or absolutely positioned box before
+		// any inline content is a block-level child: the following
+		// inline content gets its own anonymous block, so that it can
+		// be pushed to the next page below a float split across pages.
+		lead := false
+		content := false
+		for _, c := range box.Children {
+			if isWhitespaceText(c) {
+				continue
+			}
+			if !c.IsInNormalFlow() && !c.IsInlineLevel() && c.RunningName == "" {
+				if !content {
+					lead = true
+				}
+				continue
+			}
+			if c.IsInNormalFlow() {
+				content = true
+			}
+		}
+		hasBlock = lead && true
+	}
+	if !hasBlock {
 		if len(box.Children) == 0 {
 			return
 		}

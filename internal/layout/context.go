@@ -51,7 +51,23 @@ type Context struct {
 
 	// Block formatting contexts: stack of excluded shapes (floats).
 	excluded    []*Box
-	bfcStack    [][]*Box
+	bfcStack    []bfcFrame
+	// curBFC is the block container establishing the current block
+	// formatting context (nil for the page root and for other contexts),
+	// opaqueBFC the number of enclosing contexts that are not established
+	// by block containers (flex, grid and table layouts, footnote areas):
+	// floats are only broken across pages outside of those.
+	curBFC    *Box
+	opaqueBFC int
+	// cellPageNotEmpty is set while table cells are split below other
+	// rows of their group on the page.
+	cellPageNotEmpty bool
+	// seededExcluded are the floats continued at the top of a page, by
+	// original box of the formatting context they were broken in.
+	seededExcluded map[*Box][]*Box
+	// Floats of the root formatting context broken at the end of a page,
+	// continued on the next one.
+	brokenFloats []*brokenFloat
 	PageBottom  float64
 	PageTop     float64 // top of the page content area
 	PageIndex   int     // 0-based index of the page being laid out
@@ -97,9 +113,28 @@ func (c *Context) warn(s string) {
 	}
 }
 
-func (c *Context) createBFC() {
-	c.bfcStack = append(c.bfcStack, c.excluded)
+type bfcFrame struct {
+	excluded []*Box
+	root     *Box
+	opaque   int
+}
+
+// createBFC starts a block formatting context that is not established by
+// a block container.
+func (c *Context) createBFC() { c.pushBFC(nil) }
+
+// pushBFC starts the block formatting context established by the block
+// container root (nil for other contexts).
+func (c *Context) pushBFC(root *Box) {
+	c.bfcStack = append(c.bfcStack, bfcFrame{c.excluded, c.curBFC, c.opaqueBFC})
 	c.excluded = nil
+	c.curBFC = root
+	if root == nil {
+		c.opaqueBFC++
+	} else if s, ok := c.seededExcluded[root.Original()]; ok {
+		c.excluded = append([]*Box(nil), s...)
+		delete(c.seededExcluded, root.Original())
+	}
 }
 
 func (c *Context) finishBFC(box *Box) {
@@ -115,10 +150,11 @@ func (c *Context) finishBFC(box *Box) {
 		box.H = math.Max(box.H, bottom-box.ContentY())
 	}
 	if n := len(c.bfcStack); n > 0 {
-		c.excluded = c.bfcStack[n-1]
+		f := c.bfcStack[n-1]
+		c.excluded, c.curBFC, c.opaqueBFC = f.excluded, f.root, f.opaque
 		c.bfcStack = c.bfcStack[:n-1]
 	} else {
-		c.excluded = nil
+		c.excluded, c.curBFC, c.opaqueBFC = nil, nil, 0
 	}
 }
 
