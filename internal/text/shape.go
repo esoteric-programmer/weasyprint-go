@@ -105,18 +105,20 @@ func (s *Shaper) clusterFaces(sf *scriptFaceCache, runes []rune, runeFace []*fon
 	}
 }
 
-// scriptTags are the OpenType script tags of the scripts table entries.
-var scriptTags = [][]string{
-	{"latn"}, {"arab"}, {"hebr"}, {"hani"}, {"kana"}, {"kana"}, {"hang"}, {"cyrl"},
-	{"grek"}, {"thai"}, {"dev2", "deva"}, {"armn"}, {"geor"}, {"bng2", "beng"},
-	{"tml2", "taml"}, {"ethi"},
+// scriptTagsOf returns the OpenType script tags of a script.
+func scriptTagsOf(sc int) []string {
+	if sc < 0 || sc >= len(scripts) {
+		return []string{"DFLT"}
+	}
+	return otl.ScriptTags(scripts[sc].iso)
 }
 
-func scriptTagsOf(sc int) []string {
-	if sc >= 0 && sc < len(scriptTags) {
-		return scriptTags[sc]
+// scriptISO returns the ISO 15924 code of a script ("" if unknown).
+func scriptISO(sc int) string {
+	if sc < 0 || sc >= len(scripts) {
+		return ""
 	}
-	return []string{"DFLT"}
+	return scripts[sc].iso
 }
 
 // capsFeatures returns the features used for a font-variant-caps value
@@ -222,6 +224,7 @@ func (s *Shaper) shapeRuns(sh *Shaped, runeFace []*fonts.Face, levels []uint8, r
 	planFor := func(face *fonts.Face, sc int, rtl bool, extra []otl.Feature) *otl.Plan {
 		o := otl.Options{
 			Scripts:  scriptTagsOf(sc),
+			Script:   scriptISO(sc),
 			Language: spec.Lang,
 			RTL:      rtl,
 			Arabic:   sc == 1,
@@ -571,7 +574,7 @@ func capsEmulated(face *fonts.Face, spec Spec, sc int) bool {
 	if len(face.Font.Table("GSUB")) == 0 {
 		return false
 	}
-	p := otl.NewPlan(face.Font, otl.Options{Scripts: scriptTagsOf(sc), Language: spec.Lang})
+	p := otl.NewPlan(face.Font, otl.Options{Scripts: scriptTagsOf(sc), Script: scriptISO(sc), Language: spec.Lang})
 	_, ok := capsFeatures(p.HasFeature, spec.Caps)
 	return !ok
 }

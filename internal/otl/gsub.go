@@ -1,18 +1,22 @@
 package otl
 
+import "math/bits"
+
 // GSUB lookup application.
 
 // applyLookupAll applies a lookup to the whole buffer.
-func (s *shaper) applyLookupAll(t *layoutTable, li int, mask uint32, value int) {
-	l := t.lookup(li)
+func (s *shaper) applyLookupAll(t *layoutTable, ref lookupRef) {
+	l := t.lookup(ref.index)
 	if l == nil || l.typ == 0 {
 		return
 	}
-	m := &matcher{s: s, flag: l.flag, filterSet: l.filterSet, mask: mask, ignoreZWNJ: t.gpos}
+	s.ref = ref
+	s.passLen = len(s.buf)
+	m := s.inputMatcher(t, l, ref)
 	if !t.gpos && l.typ == 8 {
 		for i := len(s.buf) - 1; i >= 0; i-- {
 			g := &s.buf[i]
-			if (mask != 0 && g.mask&mask == 0) || m.ignoredByFlag(g) {
+			if g.mask&ref.mask == 0 || m.ignoredByFlag(g) {
 				continue
 			}
 			for _, so := range l.subtables {
@@ -25,11 +29,11 @@ func (s *shaper) applyLookupAll(t *layoutTable, li int, mask uint32, value int) 
 	}
 	for i := 0; i < len(s.buf); {
 		g := &s.buf[i]
-		if (mask != 0 && g.mask&mask == 0) || m.ignoredByFlag(g) {
+		if g.mask&ref.mask == 0 || m.ignoredByFlag(g) {
 			i++
 			continue
 		}
-		next, ok := s.applyAt(t, l, m, i, value)
+		next, ok := s.applyAt(t, l, m, i)
 		if !ok {
 			i++
 			continue
@@ -43,7 +47,7 @@ func (s *shaper) applyLookupAll(t *layoutTable, li int, mask uint32, value int) 
 
 // applyAt applies the first matching subtable of a lookup at position i,
 // returning the position to continue at.
-func (s *shaper) applyAt(t *layoutTable, l *lookup, m *matcher, i, value int) (int, bool) {
+func (s *shaper) applyAt(t *layoutTable, l *lookup, m *matcher, i int) (int, bool) {
 	s.depth++
 	defer func() { s.depth-- }()
 	if s.depth > 16 {
@@ -55,7 +59,7 @@ func (s *shaper) applyAt(t *layoutTable, l *lookup, m *matcher, i, value int) (i
 		if t.gpos {
 			next, ok = s.applyGPOS(t, l, m, so, i)
 		} else {
-			next, ok = s.applyGSUB(t, l.typ, m, so, i, value)
+			next, ok = s.applyGSUB(t, l.typ, m, so, i)
 		}
 		if ok {
 			return next, true
@@ -64,7 +68,7 @@ func (s *shaper) applyAt(t *layoutTable, l *lookup, m *matcher, i, value int) (i
 	return 0, false
 }
 
-func (s *shaper) applyGSUB(t *layoutTable, typ uint16, m *matcher, so, i, value int) (int, bool) {
+func (s *shaper) applyGSUB(t *layoutTable, typ uint16, m *matcher, so, i int) (int, bool) {
 	d := t.d
 	g := s.buf[i].ID
 	switch typ {
@@ -100,6 +104,8 @@ func (s *shaper) applyGSUB(t *layoutTable, typ uint16, m *matcher, so, i, value 
 		}
 		set := so + int(d.u16(so+6+2*ci))
 		n := int(d.u16(set))
+		mask := s.ref.mask
+		value := int((mask & s.buf[i].mask) >> bits.TrailingZeros32(mask))
 		if value < 1 || value > n {
 			return 0, false
 		}
@@ -140,6 +146,7 @@ func (s *shaper) multiple(i int, d data, off, n int) int {
 			ng[k].cp = 0
 		}
 		ng[k].multiplied = true
+		ng[k].substituted = true
 		ng[k].ligID = 0
 		ng[k].ligComp = uint8(k)
 		klass := orig.props
@@ -244,6 +251,8 @@ func (s *shaper) ligate(pos []int, lig uint16) {
 	g.ligComp = 0
 	g.ligComps = uint8(min(soFar, 15))
 	g.multiplied = false
+	g.ligated = true
+	g.substituted = true
 	s.setProps(g, klass)
 	// Remove the other components.
 	out := s.buf[:first+1]
@@ -273,12 +282,12 @@ func (s *shaper) applyNested(t *layoutTable, pos []int, records data, roff, n in
 		if l == nil || l.typ == 0 {
 			continue
 		}
-		m := &matcher{s: s, flag: l.flag, filterSet: l.filterSet, ignoreZWNJ: t.gpos}
+		m := s.inputMatcher(t, l, s.ref)
 		if m.ignoredByFlag(&s.buf[p]) {
 			continue
 		}
 		before := len(s.buf)
-		if _, ok := s.applyAt(t, l, m, p, 1); !ok {
+		if _, ok := s.applyAt(t, l, m, p); !ok {
 			continue
 		}
 		delta := len(s.buf) - before
@@ -296,7 +305,7 @@ func (s *shaper) applyNested(t *layoutTable, pos []int, records data, roff, n in
 func (s *shaper) context(t *layoutTable, m *matcher, so, i int) (int, bool) {
 	d := t.d
 	g := s.buf[i].ID
-	cm := &matcher{s: s, flag: m.flag, filterSet: m.filterSet, ignoreZWNJ: true}
+	cm := m
 	switch d.u16(so) {
 	case 1:
 		ci := d.coverage(so+int(d.u16(so+2)), g)
@@ -357,7 +366,8 @@ func (s *shaper) context(t *layoutTable, m *matcher, so, i int) (int, bool) {
 func (s *shaper) chainContext(t *layoutTable, m *matcher, so, i int) (int, bool) {
 	d := t.d
 	g := s.buf[i].ID
-	cm := &matcher{s: s, flag: m.flag, filterSet: m.filterSet, ignoreZWNJ: true}
+	cm := m
+	xm := m.contextMatcher(s.ref.autoZWNJ)
 	switch d.u16(so) {
 	case 1:
 		ci := d.coverage(so+int(d.u16(so+2)), g)
@@ -380,10 +390,10 @@ func (s *shaper) chainContext(t *layoutTable, m *matcher, so, i int) (int, bool)
 			if !ok {
 				continue
 			}
-			if !cm.matchBacktrack(i, nb, func(g uint16, k int) bool { return g == d.u16(bt+2*k) }) {
+			if !xm.matchBacktrack(i, nb, func(g uint16, k int) bool { return g == d.u16(bt+2*k) }) {
 				continue
 			}
-			if !cm.matchLookahead(pos[len(pos)-1], nla, func(g uint16, k int) bool { return g == d.u16(la+2+2*k) }) {
+			if !xm.matchLookahead(i, pos[len(pos)-1], nla, func(g uint16, k int) bool { return g == d.u16(la+2+2*k) }) {
 				continue
 			}
 			return s.applyNested(t, pos, d, lr+2, nl), true
@@ -419,10 +429,10 @@ func (s *shaper) chainContext(t *layoutTable, m *matcher, so, i int) (int, bool)
 			if !ok {
 				continue
 			}
-			if !cm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.class(bcd, g) == int(d.u16(bt+2*k)) }) {
+			if !xm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.class(bcd, g) == int(d.u16(bt+2*k)) }) {
 				continue
 			}
-			if !cm.matchLookahead(pos[len(pos)-1], nla, func(g uint16, k int) bool { return d.class(lcd, g) == int(d.u16(la+2+2*k)) }) {
+			if !xm.matchLookahead(i, pos[len(pos)-1], nla, func(g uint16, k int) bool { return d.class(lcd, g) == int(d.u16(la+2+2*k)) }) {
 				continue
 			}
 			return s.applyNested(t, pos, d, lr+2, nl), true
@@ -443,10 +453,10 @@ func (s *shaper) chainContext(t *layoutTable, m *matcher, so, i int) (int, bool)
 		if !ok {
 			return 0, false
 		}
-		if !cm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(bt+2*k)), g) >= 0 }) {
+		if !xm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(bt+2*k)), g) >= 0 }) {
 			return 0, false
 		}
-		if !cm.matchLookahead(pos[len(pos)-1], nla, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(la+2+2*k)), g) >= 0 }) {
+		if !xm.matchLookahead(i, pos[len(pos)-1], nla, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(la+2+2*k)), g) >= 0 }) {
 			return 0, false
 		}
 		return s.applyNested(t, pos, d, lr+2, nl), true
@@ -466,11 +476,11 @@ func (s *shaper) reverseChain(t *layoutTable, m *matcher, so, i int) bool {
 	la := bt + 2*nb
 	nla := int(d.u16(la))
 	sub := la + 2 + 2*nla
-	cm := &matcher{s: s, flag: m.flag, filterSet: m.filterSet, ignoreZWNJ: true}
-	if !cm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(bt+2*k)), g) >= 0 }) {
+	xm := m.contextMatcher(s.ref.autoZWNJ)
+	if !xm.matchBacktrack(i, nb, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(bt+2*k)), g) >= 0 }) {
 		return false
 	}
-	if !cm.matchLookahead(i, nla, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(la+2+2*k)), g) >= 0 }) {
+	if !xm.matchLookahead(i, i, nla, func(g uint16, k int) bool { return d.coverage(so+int(d.u16(la+2+2*k)), g) >= 0 }) {
 		return false
 	}
 	if ci >= int(d.u16(sub)) {

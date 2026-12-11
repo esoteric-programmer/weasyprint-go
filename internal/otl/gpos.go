@@ -172,11 +172,12 @@ func (s *shaper) markAttach(d data, l *lookup, m *matcher, so, i int) (int, bool
 	var j int
 	switch l.typ {
 	case 4, 5:
-		bm := &matcher{s: s, flag: 8}
+		bm := *m
+		bm.flag, bm.filterSet = 8, 0
 		j = -1
 		for k := i - 1; k >= 0; k-- {
 			gk := &s.buf[k]
-			if bm.skip(gk) {
+			if bm.match(k, nil) != 1 {
 				continue
 			}
 			// Only the first glyph of a multiple substitution takes marks.
@@ -189,7 +190,8 @@ func (s *shaper) markAttach(d data, l *lookup, m *matcher, so, i int) (int, bool
 			break
 		}
 	case 6:
-		mm := &matcher{s: s, flag: l.flag &^ 0x0e, filterSet: l.filterSet, ignoreZWNJ: true}
+		mm := *m
+		mm.flag = l.flag &^ 0x0e
 		j = mm.prev(i)
 		if j >= 0 {
 			if s.buf[j].props&propMark == 0 {

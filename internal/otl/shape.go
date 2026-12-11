@@ -1,7 +1,9 @@
 package otl
 
 import (
+	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,22 +20,13 @@ type Feature struct {
 	Value int
 }
 
-// Arabic joining form masks.
+// Arabic joining forms, given per rune in Input.Masks.
 const (
 	MaskIsol = 1 << iota
 	MaskFina
 	MaskMedi
 	MaskInit
-	maskNumr
-	maskFrac
-	maskDnom
 )
-
-type lookupRef struct {
-	index int
-	mask  uint32
-	value int
-}
 
 // Plan is the shaping plan of a font for a script, language, direction
 // and feature settings.
@@ -42,13 +35,18 @@ type Plan struct {
 	gsub, gpos      *layoutTable
 	gdef            *gdef
 	hasGlyphClasses bool
-	gsubStages      [][]lookupRef
-	gposStages      [][]lookupRef
+	stages          [2][]stageMap
+	features        []featureMap // sorted by tag
+	globalMask      uint32
 	kernTable       bool // apply the legacy kern table
 	rtl             bool
 	arabic          bool
 	hebrew          bool
 	hasGPOSMark     bool
+	script          string    // ISO 15924 code
+	chosenScript    [2]string // OpenType script tags found in GSUB and GPOS
+	shaper          *shaperDef
+	shaperData      any
 	// ArabicFallback reports that the font has no GSUB joining forms:
 	// the caller substitutes Unicode presentation forms.
 	ArabicFallback bool
@@ -62,6 +60,7 @@ type Plan struct {
 // Options select a plan.
 type Options struct {
 	Scripts  []string // OpenType script tags, in order of preference
+	Script   string   // ISO 15924 script code ("Deva"), selecting the shaper
 	Language string   // BCP 47 language tag
 	RTL      bool
 	Arabic   bool // use the Arabic shaper (joining forms)
@@ -84,6 +83,8 @@ var plans sync.Map
 func NewPlan(f *fonts.Font, o Options) *Plan {
 	var kb strings.Builder
 	kb.WriteString(strings.Join(o.Scripts, ","))
+	kb.WriteByte('|')
+	kb.WriteString(o.Script)
 	kb.WriteByte('|')
 	kb.WriteString(o.Language)
 	if o.RTL {
@@ -108,19 +109,16 @@ func NewPlan(f *fonts.Font, o Options) *Plan {
 	return p.(*Plan)
 }
 
-type planFeature struct {
-	tag   string
-	value int
-	mask  uint32
-	stage int
-}
-
 func buildPlan(f *fonts.Font, o Options) (p *Plan) {
+	if o.Arabic && o.Script == "" {
+		o.Script = "Arab"
+	}
 	p = &Plan{font: f, rtl: o.RTL, arabic: o.Arabic, found: map[string]bool{}, varDelta: o.VarDelta,
-		hebrew: len(o.Scripts) > 0 && o.Scripts[0] == "hebr"}
+		hebrew: len(o.Scripts) > 0 && o.Scripts[0] == "hebr", script: o.Script}
 	defer func() {
 		if recover() != nil {
-			p = &Plan{font: f, rtl: o.RTL, arabic: o.Arabic, found: map[string]bool{}, kernTable: true}
+			p = &Plan{font: f, rtl: o.RTL, arabic: o.Arabic, found: map[string]bool{}, kernTable: true,
+				shaper: &defaultShaper, globalMask: globalBitMask}
 		}
 	}()
 	p.gsub = newLayoutTable(f.Table("GSUB"), false)
@@ -128,136 +126,70 @@ func buildPlan(f *fonts.Font, o Options) (p *Plan) {
 	p.gdef = newGDEF(f.Table("GDEF"))
 	p.hasGlyphClasses = p.gdef != nil && p.gdef.classDef != 0
 	langs := languageTags(o.Language)
+	tables := [2]*layoutTable{p.gsub, p.gpos}
+	var ls [2]int
+	var subst [2]map[int]int
+	for ti, t := range tables {
+		if t == nil {
+			continue
+		}
+		ls[ti], p.chosenScript[ti] = t.selectLangSys(o.Scripts, langs)
+		subst[ti] = t.featureVariations(t.matchFeatureVariations(o.VarCoords))
+	}
+	p.shaper = categorize(p, o)
 
-	// Features, by stage (HarfBuzz's default and Arabic shapers).
-	var feats []planFeature
-	stage := 0
-	add := func(tag string, mask uint32) {
-		feats = append(feats, planFeature{tag, 1, mask, stage})
-	}
-	add("rvrn", 0)
-	stage++
+	// Features (hb_ot_shape_collect_features).
+	b := &mapBuilder{}
+	b.enableFeature("rvrn", fNone)
+	b.addGSUBPause(nil)
 	if o.RTL {
-		add("rtla", 0)
-		add("rtlm", 0)
+		b.enableFeature("rtla", fNone)
+		b.addFeature("rtlm", fNone, 1)
 	} else {
-		add("ltra", 0)
-		add("ltrm", 0)
+		b.enableFeature("ltra", fNone)
+		b.enableFeature("ltrm", fNone)
 	}
-	// Automatic fractions around U+2044 FRACTION SLASH.
-	add("frac", maskFrac)
-	add("numr", maskNumr)
-	add("dnom", maskDnom)
-	if o.Arabic {
-		add("stch", 0)
-		stage++
-		add("ccmp", 0)
-		add("locl", 0)
-		stage++
-		for _, ff := range []struct {
-			tag  string
-			mask uint32
-		}{{"isol", MaskIsol}, {"fina", MaskFina}, {"fin2", MaskFina}, {"fin3", MaskFina},
-			{"medi", MaskMedi}, {"med2", MaskMedi}, {"init", MaskInit}} {
-			add(ff.tag, ff.mask)
-			stage++
-		}
-		add("rlig", 0)
-		stage++
-		add("rclt", 0)
-		add("calt", 0)
-		stage++
-		add("mset", 0)
+	b.addFeature("frac", fNone, 1)
+	b.addFeature("numr", fNone, 1)
+	b.addFeature("dnom", fNone, 1)
+	b.addFeature("rand", fRandom|fGlobal, mapMaxValue)
+	if p.shaper.collectFeatures != nil {
+		p.shaper.collectFeatures(b, p)
 	}
-	for _, t := range []string{"abvm", "blwm", "ccmp", "locl", "mark", "mkmk", "rlig",
-		"calt", "clig", "curs", "dist", "kern", "liga", "rclt"} {
-		add(t, 0)
-	}
-	// User features override the defaults.
-	for _, uf := range o.Features {
-		replaced := false
-		for i := range feats {
-			if feats[i].tag == uf.Tag && feats[i].mask == 0 {
-				feats[i].value = uf.Value
-				replaced = true
-			}
-		}
-		if !replaced {
-			feats = append(feats, planFeature{uf.Tag, uf.Value, 0, stage})
-		}
+	for _, ft := range []struct {
+		tag   string
+		flags featureFlags
+	}{{"abvm", fGlobal}, {"blwm", fGlobal}, {"ccmp", fGlobal}, {"locl", fGlobal},
+		{"mark", fGlobalManualJoiners}, {"mkmk", fGlobalManualJoiners}, {"rlig", fGlobal},
+		{"calt", fGlobal}, {"clig", fGlobal}, {"curs", fGlobal}, {"dist", fGlobal},
+		{"kern", fGlobalHasFallback}, {"liga", fGlobal}, {"rclt", fGlobal}} {
+		b.addFeature(ft.tag, ft.flags, 1)
 	}
 	kernOn := true
-	for _, ft := range feats {
-		if ft.tag == "kern" {
-			kernOn = ft.value != 0
+	for _, uf := range o.Features {
+		b.addFeature(uf.Tag, fGlobal, uf.Value)
+		if uf.Tag == "kern" {
+			kernOn = uf.Value != 0
 		}
+	}
+	if p.shaper.overrideFeatures != nil {
+		p.shaper.overrideFeatures(b, p)
+	}
+	b.compile(p, tables, ls, subst)
+	if p.shaper.dataCreate != nil {
+		p.shaperData = p.shaper.dataCreate(p)
 	}
 
-	build := func(t *layoutTable) [][]lookupRef {
-		fv := t.matchFeatureVariations(o.VarCoords)
-		if t == nil {
-			return nil
-		}
-		ls := t.langSys(o.Scripts, langs)
-		if ls == 0 {
-			return nil
-		}
-		subst := t.featureVariations(fv)
-		stages := make([][]lookupRef, stage+1)
-		addLookups := func(st int, lookups []int, mask uint32, value int) {
-			for _, li := range lookups {
-				stages[st] = append(stages[st], lookupRef{li, mask, value})
-			}
-		}
-		// Required feature.
-		if req := t.featureLookups(ls, "", subst); len(req) > 0 {
-			addLookups(0, req, 0, 1)
-		}
-		for _, ft := range feats {
-			if t.hasFeature(ls, ft.tag) {
-				p.found[ft.tag] = true
-			}
-			if ft.value == 0 {
-				continue
-			}
-			addLookups(ft.stage, t.featureLookups(ls, ft.tag, subst), ft.mask, ft.value)
-		}
-		for i, st := range stages {
-			stages[i] = mergeLookups(st)
-		}
-		return stages
-	}
-	p.gsubStages = build(p.gsub)
 	gposKern := false
-	if p.gpos != nil {
-		if ls := p.gpos.langSys(o.Scripts, langs); ls != 0 {
-			gposKern = p.gpos.hasFeature(ls, "kern")
-			p.hasGPOSMark = p.gpos.hasFeature(ls, "mark")
-		}
+	if p.gpos != nil && ls[1] != 0 {
+		gposKern = p.gpos.hasFeature(ls[1], "kern")
+		p.hasGPOSMark = p.gpos.hasFeature(ls[1], "mark")
 	}
-	p.gposStages = build(p.gpos)
 	p.kernTable = kernOn && !gposKern && len(f.Table("kern")) > 0
 	if o.Arabic {
 		p.ArabicFallback = !p.found["init"] && !p.found["medi"] && !p.found["fina"] && !p.found["isol"]
 	}
 	return p
-}
-
-func mergeLookups(st []lookupRef) []lookupRef {
-	sort.SliceStable(st, func(i, j int) bool { return st[i].index < st[j].index })
-	out := st[:0]
-	for _, r := range st {
-		if n := len(out); n > 0 && out[n-1].index == r.index {
-			if out[n-1].mask == 0 || r.mask == 0 {
-				out[n-1].mask = 0
-			} else {
-				out[n-1].mask |= r.mask
-			}
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
 }
 
 // HasFeature reports whether the font has a GSUB or GPOS feature for the
@@ -291,12 +223,19 @@ func languageTags(lang string) []string {
 // shaper is the state of one shaping call.
 type shaper struct {
 	*Plan
-	buf       []Glyph
-	k         float64 // Pango units per font unit
-	size      float64
-	nextLigID uint8
-	depth     int
+	buf            []Glyph
+	k              float64 // Pango units per font unit
+	size           float64
+	nextLigID      uint8
+	depth          int
+	brokenSyllable bool      // a broken syllable was found
+	passLen        int       // buffer length when the current lookup pass started
+	ref            lookupRef // the lookup being applied
 }
+
+// passDelta is the change of the buffer length during the current lookup
+// pass (HarfBuzz's out_len - idx).
+func (s *shaper) passDelta() int { return len(s.buf) - s.passLen }
 
 func (s *shaper) scale(v int) int32 {
 	return int32(math.Round(float64(v) * s.k))
@@ -308,7 +247,8 @@ func isDefaultIgnorable(r rune) bool {
 		r == 0x17b4, r == 0x17b5, r >= 0x180b && r <= 0x180f,
 		r >= 0x200b && r <= 0x200f, r >= 0x202a && r <= 0x202e,
 		r >= 0x2060 && r <= 0x206f, r == 0x3164, r >= 0xfe00 && r <= 0xfe0f,
-		r == 0xfeff, r == 0xffa0, r >= 0xfff0 && r <= 0xfff8:
+		r == 0xfeff, r == 0xffa0, r >= 0xfff0 && r <= 0xfff8,
+		r >= 0x1bca0 && r <= 0x1bca3, r >= 0x1d173 && r <= 0x1d17a, r >= 0xe0000 && r <= 0xe0fff:
 		return true
 	}
 	return false
@@ -334,11 +274,20 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 	f := p.font
 	s := &shaper{Plan: p, size: in.Size, k: in.Size * 1024 / f.UnitsPerEm}
 	s.buf = make([]Glyph, 0, len(in.Runes))
+	var formMasks [4]uint32
+	if in.Masks != nil {
+		formMasks = [4]uint32{p.mask1("isol"), p.mask1("fina") | p.mask1("fin2") | p.mask1("fin3"),
+			p.mask1("medi") | p.mask1("med2"), p.mask1("init")}
+	}
 	continued := false
 	for i, r := range in.Runes {
-		g := Glyph{cp: r, Cluster: in.Offset + i}
+		g := Glyph{cp: r, Cluster: in.Offset + i, mask: p.globalMask}
 		if in.Masks != nil {
-			g.mask = in.Masks[i]
+			for k, fm := range formMasks {
+				if in.Masks[i]&(1<<k) != 0 {
+					g.mask |= fm
+				}
+			}
 		}
 		s.setUnicodeProps(&g)
 		if in.Glyphs != nil && in.Glyphs[i] != 0 {
@@ -370,10 +319,17 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 			out = s.fallbackOutput(in)
 		}
 	}()
+	sh := p.shaper
+	if sh.preprocessText != nil {
+		sh.preprocessText(s)
+	}
 	if in.Glyphs == nil {
 		s.normalize()
 	}
 	s.fractions()
+	if sh.setupMasks != nil {
+		sh.setupMasks(s)
+	}
 	for i := range s.buf {
 		s.setProps(&s.buf[i], 0)
 		if !s.hasGlyphClasses {
@@ -386,17 +342,14 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 		}
 	}
 	// Substitutions.
-	if p.gsub != nil {
-		for _, st := range p.gsubStages {
-			for _, lr := range st {
-				s.applyLookupAll(p.gsub, lr.index, lr.mask, lr.value)
-			}
-		}
+	s.applyStages(0)
+	if sh.postprocessGSUB != nil {
+		sh.postprocessGSUB(s)
 	}
 	// Positions.
 	for i := range s.buf {
 		g := &s.buf[i]
-		if g.ignorable {
+		if g.ignorable && !g.substituted {
 			continue
 		}
 		g.XAdvance = s.scale(int(f.Advance(g.ID)))
@@ -405,35 +358,39 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 		}
 	}
 	hasGPOS := p.gpos != nil && len(p.gpos.lookups) > 0
-	if hasGPOS {
-		for _, st := range p.gposStages {
-			for _, lr := range st {
-				s.applyLookupAll(p.gpos, lr.index, lr.mask, lr.value)
+	adjust := !hasGPOS && !p.kernTable && !s.rtl
+	zeroMarks := func() {
+		for i := range s.buf {
+			g := &s.buf[i]
+			if g.props&propMark != 0 {
+				if adjust {
+					g.XOffset -= g.XAdvance
+					g.YOffset -= g.YAdvance
+				}
+				g.XAdvance, g.YAdvance = 0, 0
 			}
 		}
+	}
+	if sh.zeroMarks == zeroMarksEarly {
+		zeroMarks()
+	}
+	if hasGPOS {
+		s.applyStages(1)
 	}
 	if p.kernTable {
 		s.applyKernTable()
 	}
-	// Zero the advances of marks (HarfBuzz's "by GDEF, late").
-	adjust := !hasGPOS && !p.kernTable && !s.rtl
-	for i := range s.buf {
-		g := &s.buf[i]
-		if g.props&propMark != 0 {
-			if adjust {
-				g.XOffset -= g.XAdvance
-				g.YOffset -= g.YAdvance
-			}
-			g.XAdvance, g.YAdvance = 0, 0
-		}
+	if sh.zeroMarks == zeroMarksLate {
+		zeroMarks()
 	}
 	s.propagateAttachments()
 	for i := range s.buf {
-		if g := &s.buf[i]; g.ignorable {
+		if g := &s.buf[i]; g.ignorable && !g.substituted {
 			g.XAdvance, g.YAdvance, g.XOffset, g.YOffset = 0, 0, 0, 0
+			g.ID = 0
 		}
 	}
-	if !hasGPOS && !p.kernTable {
+	if !hasGPOS && !p.kernTable && sh.fallbackPosition {
 		for i := range s.buf {
 			if g := &s.buf[i]; g.nonSpacing {
 				g.ccc = recategorize(g.cp, g.ccc)
@@ -442,6 +399,37 @@ func (p *Plan) Shape(in Input) (out []Glyph) {
 		s.fallbackMarkPositions()
 	}
 	return s.buf
+}
+
+// applyStages applies the lookups of GSUB (table 0) or GPOS (1), stage by
+// stage, with the pauses between them.
+func (s *shaper) applyStages(ti int) {
+	t := s.gsub
+	if ti == 1 {
+		t = s.gpos
+	}
+	for _, st := range s.stages[ti] {
+		if t != nil {
+			for _, lr := range st.lookups {
+				before := ""
+				if traceShaping {
+					before = s.traceString()
+				}
+				s.applyLookupAll(t, lr)
+				if traceShaping {
+					if after := s.traceString(); after != before {
+						fmt.Fprintf(os.Stderr, "lookup %d table %d | %s\n", lr.index, ti, after)
+					}
+				}
+			}
+		}
+		if st.pause != nil {
+			st.pause(s)
+			if traceShaping {
+				fmt.Fprintf(os.Stderr, "pause | %s\n", s.traceString())
+			}
+		}
+	}
 }
 
 func (s *shaper) fallbackOutput(in Input) []Glyph {
@@ -463,6 +451,8 @@ func (s *shaper) setUnicodeProps(g *Glyph) {
 	g.ignorable = isDefaultIgnorable(r) || r == '\n' || r == '\r' // Pango shows line breaks as empty glyphs
 	g.zwnj = r == 0x200c
 	g.zwj = r == 0x200d
+	g.letterOrMark = letterOrMark(r)
+	g.hidden = g.ignorable && (r == 0x034f || (r >= 0x180b && r <= 0x180d) || r == 0x180f || (r >= 0xe0020 && r <= 0xe007f))
 	if r >= 0x300 {
 		g.nonSpacing = unicode.Is(unicode.Mn, r)
 		g.unicodeMark = g.nonSpacing || unicode.Is(unicode.Mc, r) || unicode.Is(unicode.Me, r)
@@ -524,8 +514,12 @@ func (s *shaper) fallbackSpace(r rune) (int, bool) {
 func (s *shaper) nominal(r rune) uint16 {
 	f := s.font
 	switch {
-	case r == '\n' || r == '\r' || isDefaultIgnorable(r):
+	case r == '\n' || r == '\r':
 		return 0
+	case isDefaultIgnorable(r):
+		// Kept for the substitutions (joiners can be in lookups);
+		// hidden after shaping.
+		return f.GlyphIndex(r)
 	case r == '\t':
 		return f.GlyphIndex(' ')
 	}
@@ -569,6 +563,7 @@ func (s *shaper) normalize() {
 		}
 		out = append(out, g)
 	}
+	shortCircuit := s.shaper.norm != normComposedDiacriticsNoShortCircuit
 	allSimple := true
 	for i := 0; i < n; {
 		end := i + 1
@@ -579,7 +574,7 @@ func (s *shaper) normalize() {
 			end-- // the base of the following marks
 		}
 		for ; i < end; i++ {
-			emit(in[i], true)
+			emit(in[i], shortCircuit)
 		}
 		if i >= n {
 			break
@@ -590,7 +585,7 @@ func (s *shaper) normalize() {
 			end++
 		}
 		for ; i < end; i++ {
-			emit(in[i], false)
+			emit(in[i], s.shaper.norm == normNone)
 		}
 	}
 	if allSimple {
@@ -611,6 +606,16 @@ func (s *shaper) normalize() {
 			sort.SliceStable(seg, func(a, b int) bool { return seg[a].ccc < seg[b].ccc })
 		}
 		i = j
+	}
+	// A CGJ that does not block reordering is skippable.
+	for i := 1; i+1 < len(out); i++ {
+		if out[i].cp == 0x034f && (out[i+1].ccc == 0 || out[i-1].ccc <= out[i+1].ccc) {
+			out[i].hidden = false
+		}
+	}
+	if s.shaper.norm == normNone {
+		s.buf = out
+		return
 	}
 	// Recompose.
 	res := out[:0:0]
@@ -640,7 +645,13 @@ func (s *shaper) normalize() {
 // decompose returns the canonical decomposition of r into characters the
 // font has: the shortest one, or the longest one (HarfBuzz's decompose).
 func (s *shaper) decompose(r rune, shortest bool) []rune {
-	a, b, ok := unorm.Decompose(r)
+	var a, b rune
+	var ok bool
+	if s.shaper.decompose != nil {
+		a, b, ok = s.shaper.decompose(s, r)
+	} else {
+		a, b, ok = unorm.Decompose(r)
+	}
 	if !ok {
 		return nil
 	}
@@ -670,7 +681,7 @@ func (s *shaper) decompose(r rune, shortest bool) []rune {
 // applyKernTable applies the legacy kern table: the kerning of a pair is
 // split between the two glyphs, as HarfBuzz does.
 func (s *shaper) applyKernTable() {
-	m := &matcher{s: s, flag: 8, ignoreZWNJ: true}
+	m := &matcher{s: s, flag: 8, mask: ^uint32(0), ignoreZWNJ: true, ignoreZWJ: true}
 	for i := 0; i < len(s.buf); i++ {
 		j := m.next(i)
 		if j < 0 {
@@ -884,14 +895,15 @@ func (s *shaper) fractions() {
 		if start == i || end == i+1 {
 			continue
 		}
-		pre, post := uint32(maskNumr|maskFrac), uint32(maskFrac|maskDnom)
+		numr, frac, dnom := s.mask1("numr"), s.mask1("frac"), s.mask1("dnom")
+		pre, post := numr|frac, frac|dnom
 		if s.rtl {
 			pre, post = post, pre
 		}
 		for j := start; j < i; j++ {
 			s.buf[j].mask |= pre
 		}
-		s.buf[i].mask |= maskFrac
+		s.buf[i].mask |= frac
 		for j := i + 1; j < end; j++ {
 			s.buf[j].mask |= post
 		}
@@ -983,6 +995,9 @@ var dageshForms = [...]rune{0xfb30, 0xfb31, 0xfb32, 0xfb33, 0xfb34, 0xfb35, 0xfb
 // compose composes two characters, with the Hebrew presentation forms
 // HarfBuzz's Hebrew shaper uses for fonts without mark positioning.
 func (s *shaper) compose(a, b rune) (rune, bool) {
+	if s.shaper.compose != nil {
+		return s.shaper.compose(s, a, b)
+	}
 	if c, ok := unorm.Compose(a, b); ok || !s.hebrew || s.hasGPOSMark {
 		return c, ok
 	}
@@ -1049,4 +1064,22 @@ func isPictographic(r rune) bool {
 	return (r >= 0x1f000 && r <= 0x1faff) || (r >= 0x2600 && r <= 0x27bf) || (r >= 0x2300 && r <= 0x23ff) ||
 		(r >= 0x2b00 && r <= 0x2bff) || r == 0x00a9 || r == 0x00ae || r == 0x203c || r == 0x2049 || r == 0x2122 ||
 		(r >= 0x2190 && r <= 0x21ff) || (r >= 0x1fc00 && r <= 0x1fffd)
+}
+
+func unormDecompose(r rune) (rune, rune, bool) { return unorm.Decompose(r) }
+func unormCompose(a, b rune) (rune, bool)      { return unorm.Compose(a, b) }
+func isUnicodeMark(r rune) bool                { return unicode.In(r, unicode.Mn, unicode.Mc, unicode.Me) }
+
+// traceShaping prints the buffer after each lookup (OTL_TRACE=1).
+var traceShaping = os.Getenv("OTL_TRACE") != ""
+
+func (s *shaper) traceString() string {
+	var b strings.Builder
+	for i, g := range s.buf {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "%d@%d", g.ID, g.Cluster)
+	}
+	return b.String()
 }

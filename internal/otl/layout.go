@@ -147,6 +147,16 @@ func newLayoutTable(d data, gpos bool) *layoutTable {
 // found. Script tags are tried in order, then DFLT, dflt and latn, as
 // HarfBuzz does.
 func (t *layoutTable) langSys(scripts, langs []string) int {
+	ls, _ := t.selectLangSys(scripts, langs)
+	return ls
+}
+
+// selectLangSys is langSys, also returning the chosen script tag
+// (HarfBuzz's chosen_script: "" when none was found).
+func (t *layoutTable) selectLangSys(scripts, langs []string) (int, string) {
+	if t == nil {
+		return 0, ""
+	}
 	d := t.d
 	n := int(d.u16(t.scriptList))
 	find := func(tag string) int {
@@ -158,28 +168,29 @@ func (t *layoutTable) langSys(scripts, langs []string) int {
 		}
 		return 0
 	}
-	so := 0
+	so, chosen := 0, ""
 	for _, s := range append(append([]string(nil), scripts...), "DFLT", "dflt", "latn") {
 		if so = find(s); so != 0 {
+			chosen = s
 			break
 		}
 	}
 	if so == 0 {
-		return 0
+		return 0, ""
 	}
 	nl := int(d.u16(so + 2))
 	for _, l := range langs {
 		for i := 0; i < nl; i++ {
 			r := so + 4 + 6*i
 			if d.tag(r) == l {
-				return so + int(d.u16(r+4))
+				return so + int(d.u16(r+4)), chosen
 			}
 		}
 	}
 	if dl := int(d.u16(so)); dl != 0 {
-		return so + dl
+		return so + dl, chosen
 	}
-	return 0
+	return 0, chosen
 }
 
 // featureLookups returns the lookups of the features with a tag in a
